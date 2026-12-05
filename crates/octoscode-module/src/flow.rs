@@ -44,6 +44,48 @@ use url::Url;
 #[path = "flow_controller.rs"]
 mod controller;
 pub use controller::hydrated_turns;
+
+/// `session/list` reads under way, and since when: past a moment, a desktop's
+/// sidebar shows it is still reading.
+static LIST_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LIST_SINCE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const LIST_PATIENCE_MS: u64 = 400;
+
+/// One read of the list, for as long as it lives.
+struct ListRead;
+
+impl ListRead {
+    fn begin() -> Self {
+        use std::sync::atomic::Ordering::Relaxed;
+        if crate::desk::active() {
+            if LIST_READS.fetch_add(1, Relaxed) == 0 {
+                LIST_SINCE_MS.store(crate::screens::board3::ui::now_ms(), Relaxed);
+            }
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(LIST_PATIENCE_MS + 50));
+                makepad_widgets::SignalToUI::set_ui_signal();
+            });
+        }
+        ListRead
+    }
+}
+
+impl Drop for ListRead {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if crate::desk::active() {
+            LIST_READS.fetch_sub(1, Relaxed);
+            makepad_widgets::SignalToUI::set_ui_signal();
+        }
+    }
+}
+
+/// The list has been reading for longer than a moment.
+pub fn session_list_loading() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    LIST_READS.load(Relaxed) > 0
+        && crate::screens::board3::ui::now_ms().saturating_sub(LIST_SINCE_MS.load(Relaxed)) >= LIST_PATIENCE_MS
+}
 // A29 — the `/btw` aside owned by the Session that asked (parity row 6).
 #[path = "flow_btw.rs"]
 mod btw;
@@ -727,6 +769,11 @@ pub struct Conversation {
     /// #32h: set by open_workspace_as — submit must never target an
     /// un-opened session (the web's first message creates the thread).
     workspace_opened: Mutex<bool>,
+    /// The latest open of each Session, including its local authority generation.
+    open_attempts: Mutex<HashMap<String, OpenAttempt>>,
+    /// Serialize a new selection with adoption of an open response.
+    /// This is never held over an async wait.
+    open_apply: Mutex<()>,
     /// #P4g1 row 204: the cwd the in-flight `session/open` requested, so the
     /// reply arm can compare it with the server's returned
     /// `workspace_root` (the web's `requireExactWorkspace` resume path,
@@ -784,6 +831,14 @@ pub struct Conversation {
     /// A12 — the outage's attempt count before the current transport
     /// started (each transport counts its own re-dials from 1).
     attempt_base: Mutex<u32>,
+    /// The server closed the socket with `auth_expired`
+    /// ([`TransportEvent::AuthExpired`]): the transport stopped, and nothing
+    /// re-dials with the refused credential. The Connect card reads it once
+    /// ([`Conversation::take_auth_expired`]).
+    auth_expired: std::sync::atomic::AtomicBool,
+    /// Whether the Connect card already reported `auth_expired` (a separate
+    /// flag: the link's no-re-dial decision must keep reading the first).
+    auth_expired_reported: std::sync::atomic::AtomicBool,
     /// A15 — the last turn edge (`<turn>:start|end`) that re-listed the
     /// catalog (a turn's end arrives both bare and as an envelope).
     catalog_edge: Mutex<Option<String>>,
@@ -836,6 +891,21 @@ struct Candidate {
     started: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenPhase { Opening, Ready, Failed }
+
+#[derive(Debug, Clone)]
+struct OpenAttempt {
+    generation: u64,
+    phase: OpenPhase,
+    cwd: Option<String>,
+    sandbox: Option<octos_core::ui_protocol::SessionSandboxParams>,
+    /// A Mac's refused new chat: the server's reason
+    /// ([`Conversation::start_refused`]), kept by a retry until an open of
+    /// it is accepted.
+    refused: Option<String>,
+}
+
 /// `CANDIDATE_NOTIFICATION_LIMIT` (`candidate-session.ts:11`).
 pub const CANDIDATE_LIMIT: usize = 4_096;
 
@@ -885,6 +955,9 @@ pub enum RowClick {
 /// so (a visible failure instead of an endless "Loading conversation…").
 pub const HISTORY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// A server that never confirms an open must leave a manual retry path.
+pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Core's `UNKNOWN_SESSION` (octos-core `ui_protocol.rs:802-811`).
 const UNKNOWN_SESSION_CODE: i64 = -32100;
 
@@ -927,6 +1000,50 @@ pub fn is_live_turn(store: &Store, ui: &FlowUi, session: &str, turn: &str) -> bo
         || (store.domains.turn.is_in_flight(turn) && store.domains.turn.owner(turn).as_deref() == Some(session))
 }
 
+/// #19 — where a **New chat** was asked for: the sidebar's New chat (any
+/// workspace), or a workspace's "New chat here" / the picker (that folder;
+/// `None` = the server's default, the sidebar's path-less group).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewChatScope<'a> {
+    Any,
+    Workspace(Option<&'a str>),
+}
+
+/// #19 — what a New chat reads of the active chat ([`keeps_empty_chat`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveChat {
+    /// This connection minted it (`new_chat`): the server held no turn of it
+    /// before this client created it.
+    pub minted_here: bool,
+    /// Its open was accepted (its history read committed: a record) or is
+    /// still going out; a refused open is not.
+    pub open_live: bool,
+    /// Nothing in its transcript: no prompt, answer, tool row or notice.
+    pub transcript_empty: bool,
+    /// A turn is queued, starting or running in it.
+    pub turn_pending: bool,
+    /// The composer holds unsent text, images or a returned prompt for it.
+    pub draft: bool,
+    /// The workspace the server opened it in.
+    pub workspace_root: Option<String>,
+}
+
+/// #19 — a New chat keeps the active chat (focus stays on it) instead of
+/// minting another only when nothing was ever said in it — a chat this
+/// client created, accepted by the server, with no turn and no draft — and,
+/// for a workspace's New chat, only when it is that workspace's.
+pub fn keeps_empty_chat(chat: &ActiveChat, scope: NewChatScope<'_>) -> bool {
+    let empty = chat.minted_here && chat.open_live && chat.transcript_empty && !chat.turn_pending && !chat.draft;
+    let same_place = match scope {
+        NewChatScope::Any => true,
+        NewChatScope::Workspace(path) => {
+            let norm = |p: &str| p.trim_end_matches('/').to_owned();
+            chat.workspace_root.as_deref().map(norm) == path.map(norm)
+        }
+    };
+    empty && same_place
+}
+
 /// A4 — the HTTP origin for the media endpoints (`media.ts:14-35`): `ws` ->
 /// `http`, `wss` -> `https`, no query, and a socket path
 /// (`…/api/ui-protocol/ws`) or `/` reduced to the origin prefix; no trailing
@@ -952,6 +1069,18 @@ pub fn http_base_of(base: &str) -> String {
     u.to_string().trim_end_matches('/').to_owned()
 }
 
+/// What a solo login ([`Conversation::solo_login`]) answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SoloLogin {
+    /// A session token for the local solo owner, and the owner's user id.
+    Session { token: String, user: String },
+    /// A `--solo` server with no local profile yet: nothing to log in to.
+    NoProfile,
+    /// No solo login here: not a loopback address, not a `--solo` server,
+    /// unreachable, or a malformed answer.
+    Unavailable,
+}
+
 impl Conversation {
     /// Build a conversation and spawn its transport. `waker` wakes the UI
     /// thread (makepad's `SignalToUI`) after each event is queued.
@@ -971,27 +1100,13 @@ impl Conversation {
     /// chain still guards the session.
     pub async fn discover_solo_profile(base: &str) -> Option<String> {
         // Step 1: the solo login (anonymous) mints an admin session token.
-        let url = format!("{}/api/auth/solo", base.trim_end_matches('/'));
-        let call = reqwest::Client::new()
-            .post(&url)
-            .json(&serde_json::json!({}))
-            .send();
-        let resp = tokio::time::timeout(std::time::Duration::from_secs(15), call)
-            .await
-            .ok()?
-            .ok()?;
-        let body: serde_json::Value = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            resp.json(),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        let token = body.get("token")?.as_str()?.to_owned();
-        let solo_id = body.get("user")?.get("id")?.as_str()?.to_owned();
-        if solo_id.is_empty() {
+        let SoloLogin::Session {
+            token,
+            user: solo_id,
+        } = Self::solo_login(base).await
+        else {
             return None;
-        }
+        };
         // Step 2 (the outer loop's device finding): an EXISTING profile can
         // still have NO runtime — turn/start dies with -32603 "No
         // ProfileRuntime registered" (the device: 'octoscode-desktop' had no
@@ -1026,6 +1141,49 @@ impl Conversation {
             }
         }
         Some(solo_id)
+    }
+
+    /// The solo login (`POST api/auth/solo`): an anonymous login an
+    /// `octos serve --solo` answers for loopback requests only, with a
+    /// session token and its local user. A non-loopback address is never
+    /// asked (the server would refuse it, and an unreachable host would hold
+    /// the connect until the timeout). The token is a credential: never
+    /// logged.
+    pub async fn solo_login(base: &str) -> SoloLogin {
+        let base = http_base_of(base);
+        if octoscode_client::pairing::loopback_origin(&base).is_none() {
+            return SoloLogin::Unavailable;
+        }
+        let call = reqwest::Client::new()
+            .post(format!("{base}/api/auth/solo"))
+            .json(&serde_json::json!({}))
+            .send();
+        let Ok(Ok(resp)) = tokio::time::timeout(std::time::Duration::from_secs(15), call).await
+        else {
+            return SoloLogin::Unavailable;
+        };
+        // octos-cli `solo_auth.rs`: a `--solo` server with no local owner yet
+        // answers 404 (the web's login page then shows its create form).
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return SoloLogin::NoProfile;
+        }
+        let body = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            resp.json::<serde_json::Value>(),
+        )
+        .await;
+        let Ok(Ok(body)) = body else {
+            return SoloLogin::Unavailable;
+        };
+        let field = |v: Option<&serde_json::Value>| {
+            v.and_then(|v| v.as_str()).unwrap_or_default().to_owned()
+        };
+        let token = field(body.get("token"));
+        let user = field(body.get("user").and_then(|u| u.get("id")));
+        if token.is_empty() || user.is_empty() {
+            return SoloLogin::Unavailable;
+        }
+        SoloLogin::Session { token, user }
     }
 
     pub fn connect(
@@ -1107,6 +1265,9 @@ impl Conversation {
         profile: &str,
     ) -> (Self, tokio::sync::mpsc::Receiver<TransportEvent>) {
         let store = Arc::new(Store::new());
+        if base == HOST_ORIGIN {
+            store.connection.set_hosted();
+        }
         let mut registry = Registry::new();
         octoscode_client::domains::register_all(&mut registry, store.clone());
         let trace = TraceSink::new();
@@ -1140,6 +1301,8 @@ impl Conversation {
                     format!("{profile}:main")
                 }),
                 workspace_opened: Mutex::new(false),
+                open_attempts: Mutex::new(HashMap::new()),
+                open_apply: Mutex::new(()),
                 pending_open_cwd: Mutex::new(None),
                 creation_defaults: crate::screens::session_defaults::Pending::new(),
                 epoch: AUTHORITY_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
@@ -1156,6 +1319,8 @@ impl Conversation {
                 transport_suspended: Mutex::new(false),
                 link,
                 attempt_base: Mutex::new(0),
+                auth_expired: std::sync::atomic::AtomicBool::new(false),
+                auth_expired_reported: std::sync::atomic::AtomicBool::new(false),
                 catalog_edge: Mutex::new(None),
                 remember_opens: Mutex::new(false),
                 open_watch: Mutex::new(None),
@@ -1169,6 +1334,122 @@ impl Conversation {
     }
 
     // ------------------------------------------------ A22 row 203: candidates
+
+    /// Begin an open under one generation; caller holds `open_apply` so an
+    /// older reply cannot settle while the new candidate is being prepared.
+    fn begin_open_attempt(&self, session: &str, cwd: Option<String>,
+                          sandbox: Option<octos_core::ui_protocol::SessionSandboxParams>) -> u64 {
+        let generation = {
+            let mut seq = self.open_seq.lock().unwrap();
+            *seq += 1;
+            *seq
+        };
+        {
+            let mut opens = self.open_attempts.lock().unwrap();
+            // A refused new chat keeps saying so while it is tried again.
+            let refused = opens.get(session).filter(|o| o.phase != OpenPhase::Ready).and_then(|o| o.refused.clone());
+            opens.insert(session.to_owned(), OpenAttempt {
+                generation, phase: OpenPhase::Opening, cwd, sandbox, refused,
+            });
+        }
+        // The candidate and its generation must change as one operation.
+        self.begin_candidate(session);
+        generation
+    }
+
+    /// A not-yet-confirmed creation must keep its original sandbox on retry.
+    fn pending_open_sandbox(&self, session: &str) -> Option<octos_core::ui_protocol::SessionSandboxParams> {
+        self.open_attempts.lock().unwrap().get(session)
+            .filter(|open| open.phase != OpenPhase::Ready)
+            .and_then(|open| open.sandbox.clone())
+    }
+
+    fn current_open_attempt(&self, session: &str, generation: u64) -> Option<OpenAttempt> {
+        let seq = self.open_seq.lock().unwrap();
+        if *seq != generation { return None; }
+        self.open_attempts.lock().unwrap().get(session)
+            .filter(|open| open.generation == generation && open.phase == OpenPhase::Opening)
+            .cloned()
+    }
+
+    fn settle_open_attempt(&self, session: &str, generation: u64, phase: OpenPhase) {
+        let seq = self.open_seq.lock().unwrap();
+        if *seq != generation { return; }
+        if let Some(open) = self.open_attempts.lock().unwrap().get_mut(session) {
+            if open.generation == generation && open.phase == OpenPhase::Opening {
+                open.phase = phase;
+            }
+        }
+    }
+
+    /// Refuse a send until this exact Session's open has been accepted.
+    fn open_is_ready(&self, session: &str) -> bool {
+        self.open_attempts.lock().unwrap().get(session).is_some_and(|o| o.phase == OpenPhase::Ready)
+    }
+
+    pub(crate) fn open_phase(&self, session: &str) -> Option<OpenPhase> {
+        self.open_attempts.lock().unwrap().get(session).map(|o| o.phase)
+    }
+
+    fn hold_for_open(&self, session: &str) -> bool {
+        let phase = self.open_attempts.lock().unwrap().get(session).map(|o| o.phase);
+        if phase == Some(OpenPhase::Ready) { return false; }
+        let (lead, detail) = if phase == Some(OpenPhase::Failed) {
+            ("This chat couldn't open.", "Select it in the sidebar to retry. Your draft is kept.")
+        } else {
+            ("This chat is still opening.", "Wait for it to open. Your draft is kept.")
+        };
+        crate::screens::toasts::push(crate::i18n::tr(lead), crate::i18n::tr(detail));
+        makepad_widgets::SignalToUI::set_ui_signal();
+        true
+    }
+
+    fn reject_tracked_open(&self, session: &str, generation: u64,
+                           error: &octos_core::ui_protocol::RpcError, timed_out: bool) -> FlowEvent {
+        if self.current_open_attempt(session, generation).is_none() {
+            return FlowEvent::Other("stale session/open error".to_owned());
+        }
+        self.settle_open_attempt(session, generation, OpenPhase::Failed);
+        let restoring = self.store.outage().is_some_and(|o| o.restoring);
+        if restoring {
+            self.store.connection.note_outage_error(&error.message);
+        }
+        self.settle_open_watch(Err(error.message.clone()));
+        self.on_open_error(error, !restoring && !timed_out, Some(session));
+        if timed_out && !restoring {
+            crate::screens::toasts::push(
+                &error.message,
+                crate::i18n::tr("Select it in the sidebar to retry. Your draft is kept."),
+            );
+        }
+        FlowEvent::Other("rpc-error session/open".to_owned())
+    }
+
+    /// A timeout says only that confirmation was not received. It does not
+    /// resend an open or a prompt: the person may explicitly retry the row.
+    fn watch_open_timeout(&self, session: String, generation: u64) {
+        let weak = self.weak_self.lock().unwrap().clone();
+        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+        handle.spawn(async move {
+            tokio::time::sleep(OPEN_WAIT).await;
+            let Some(me) = weak.upgrade() else { return };
+            let _gate = me.open_apply.lock().unwrap();
+            // Reconnect owns recovery while the link is down. Do not add an
+            // unrelated timeout message after a disconnect or an outage.
+            if me.link.is_closed() || me.store.connection.is_offline() || me.in_outage() {
+                return;
+            }
+            if me.current_open_attempt(&session, generation).is_none() {
+                return;
+            }
+            let reason = crate::i18n::tr("The server did not confirm this chat in time.");
+            let error = octos_core::ui_protocol::RpcError {
+                code: -32000, message: reason.to_owned(), data: None,
+            };
+            me.reject_tracked_open(&session, generation, &error, true);
+            makepad_widgets::SignalToUI::set_ui_signal();
+        });
+    }
 
     /// Begin preparing `session` (its open is about to go out under the
     /// current generation). A newer open replaces an older candidate (the
@@ -1207,10 +1488,11 @@ impl Conversation {
     /// (the window already says so) or whose buffer overflowed fails closed.
     fn stage_for_candidate(&self, evt: &TransportEvent, payload: &UiNotification) -> bool {
         let Some(session) = candidate_scope(payload) else { return false };
+        let opening = self.open_phase(&session) == Some(OpenPhase::Opening);
         let failed = {
             let mut c = self.candidate.lock().unwrap();
             let Some(cand) = c.as_mut().filter(|c| c.session == session) else { return false };
-            if cand.started.elapsed() > HISTORY_WAIT {
+            if !opening && cand.started.elapsed() > HISTORY_WAIT {
                 // The history read never answered: the window says so and
                 // stays on the Session — what waited applies now, in order.
                 makepad_widgets::log!(
@@ -1364,22 +1646,46 @@ impl Conversation {
         if self.store.active_session().as_deref() != Some(id) {
             return RowClick::Open;
         }
+        if self.open_phase(id) == Some(OpenPhase::Failed) {
+            return RowClick::Reopen;
+        }
         // A19b's notice for a history that could not be read says "Reopen it
         // from the sidebar to try again" — and the Session's row is the
         // selected one. There is no transcript to lose: the CLICK re-opens it.
         if matches!(self.history(id), History::Failed(_)) {
             return RowClick::Reopen;
         }
+        // A Mac's refused new chat offers Try Again; its row does the same.
+        if self.start_refused(id).is_some() {
+            return RowClick::Reopen;
+        }
         RowClick::AlreadyOpen
+    }
+
+    /// A Mac's new chat the server refused to open: the reason it gave, while
+    /// `session` is one this client minted and no open of it was accepted
+    /// since. The conversation says so where the chat would start
+    /// (`fluid::start_state`), with Try Again; a phone toasts it instead.
+    pub fn start_refused(&self, session: &str) -> Option<String> {
+        if !self.fresh_ids.lock().unwrap().contains(session) {
+            return None;
+        }
+        self.open_attempts
+            .lock()
+            .unwrap()
+            .get(session)
+            .filter(|o| o.phase != OpenPhase::Ready)
+            .and_then(|o| o.refused.clone())
     }
 
     /// A19b — what the conversation of `session` shows before its history is
     /// on screen: still loading, failed (with the reason), or settled.
     pub fn history(&self, session: &str) -> History {
+        let opening = self.open_phase(session) == Some(OpenPhase::Opening);
         match self.history.lock().unwrap().get(session) {
             None => History::Ready,
             Some(HistoryRead { failed: Some(reason), .. }) => History::Failed(reason.clone()),
-            Some(h) if h.started.elapsed() > HISTORY_WAIT => {
+            Some(h) if !opening && h.started.elapsed() > HISTORY_WAIT => {
                 History::Failed("the server did not answer in time".to_owned())
             }
             Some(_) => History::Loading,
@@ -1428,16 +1734,19 @@ impl Conversation {
     /// names its Session when Core gives one (`data.session_id`), else it is
     /// the open this client sent last (one socket answers in order; a later
     /// open's own read clears a misattributed failure when it is asked).
-    fn on_open_error(&self, error: &octos_core::ui_protocol::RpcError, toast: bool) -> bool {
-        let session = error
+    fn on_open_error(&self, error: &octos_core::ui_protocol::RpcError, toast: bool, requested: Option<&str>) -> bool {
+        let session = requested.map(str::to_owned).or_else(|| error
             .data
             .as_ref()
             .and_then(|d| d.get("session_id"))
             .and_then(|s| s.as_str())
-            .map(str::to_owned)
+            .map(str::to_owned))
             .unwrap_or_else(|| self.session_id());
         // A22 row 203 — a refused open fails the candidate closed.
         self.dispose_candidate(&session, "the open was refused");
+        if self.is_hosted() && crate::screens::toasts::is_no_provider(&error.message) {
+            crate::screens::board1::note_no_provider();
+        }
         let mut h = self.history.lock().unwrap();
         if let Some(e) = h.get_mut(&session) {
             if e.failed.is_none() {
@@ -1454,7 +1763,18 @@ impl Conversation {
         if !toast {
             return false;
         }
-        let op = if self.fresh_ids.lock().unwrap().contains(&session) {
+        let fresh = self.fresh_ids.lock().unwrap().contains(&session);
+        // A Mac says it where the chat would start, with Try Again
+        // (`start_refused`), never in a toast.
+        if fresh && crate::desk::active() {
+            if let Some(open) = self.open_attempts.lock().unwrap().get_mut(&session) {
+                open.refused = Some(error.message.clone());
+                makepad_widgets::log!("[octoscode] new chat refused: {}", error.message.trim());
+                makepad_widgets::SignalToUI::set_ui_signal();
+                return false;
+            }
+        }
+        let op = if fresh {
             crate::screens::toasts::Op::NewChat
         } else {
             crate::screens::toasts::Op::OpenSession
@@ -1772,7 +2092,10 @@ impl Conversation {
         let lost: Vec<(String, bool)> = {
             let mut h = self.history.lock().unwrap();
             h.iter_mut()
-                .filter(|(_, e)| e.failed.is_none() && e.started.elapsed() >= older_than)
+                // A history read cannot have started until its open is
+                // confirmed. Do not silently reopen a still-pending chat.
+                .filter(|(session, e)| e.failed.is_none() && e.started.elapsed() >= older_than
+                    && self.open_phase(session) != Some(OpenPhase::Opening))
                 .map(|(session, e)| {
                     let reopen = !e.resynced && active.as_deref() == Some(session.as_str());
                     if reopen {
@@ -1959,91 +2282,94 @@ impl Conversation {
             return Err(link::NOT_CONNECTED.to_owned());
         }
         let session_id = octos_core::SessionKey(id.to_owned());
-        // #P4e1b row 4: retire the previous commands identity BEFORE the open
-        // goes out, so the reply arm binds the NEW one and any result captured
-        // under the old identity is refused from the moment it is issued.
-        {
-            let mut seq = self.open_seq.lock().unwrap();
-            *seq += 1;
-        }
-        crate::screens::board3::memory::invalidate();
-        crate::screens::board3::inventory::invalidate();
-        crate::screens::models::invalidate_resources(&self.store);
-        // A22 row 203 — the opened Session is a candidate until its history
-        // commits: its live events wait (see `Candidate`).
-        self.begin_candidate(&session_id.0);
-        // #P4g1 row 204: remember what THIS open asked for, so the reply arm
-        // can fail closed on a different returned workspace.
-        *self.pending_open_cwd.lock().unwrap() = cwd.clone();
-        // Record the outbound frame BEFORE `cwd` moves into the params.
-        self.frames.out(
-            "session/open",
-            &serde_json::json!({
-                "session_id": session_id.0,
-                "profile_id": self.profile(),
-                "cwd": cwd,
-                "sandbox": sandbox,
-            }),
-        );
-        let params = SessionOpenParams {
-            session_id: session_id.clone(),
-            topic: None,
-            profile_id: Some(self.profile()),
-            cwd,
-            sandbox,
-            after: None,
-            client_commands: None,
+        // Capacity may require an async wait; never keep the selection gate
+        // across it. No selection is changed until it can actually be sent.
+        let permit = match self.cmd_tx.reserve().await {
+            Ok(permit) => permit,
+            Err(_) => return Err("transport channel closed".to_owned()),
         };
-        self.trace.record(
-            self.started,
-            Direction::Out,
-            "session/open",
-            None,
-            Some(format!("session={}", session_id.0)),
-        );
-        self.cmd_tx
-            .send(OutboundCommand::OpenSession(params))
-            .await
-            .map_err(|_| "transport channel closed".to_owned())?;
-        // Adopt the id we opened, so `turn/start` / `turn/interrupt` drive the
-        // session that is actually live (a fresh chat or a resume).
-        *self.session_id.lock().unwrap() = session_id.0.clone();
-        // #34b — seed the opened session NOW, synchronously: the web's
-        // tab-known registry knows the session the moment the tab is created
-        // (known-session-registry), so a session/list reply that lags the tab
-        // (the #39a row-2 gate behavior) can neither drop it nor dangle the
-        // active id. The session/open RpcResult arm re-notes idempotently.
-        self.store.note_session_opened(&session_id.0, None);
-        // A19b — the window switches NOW, before Core answers: the Session
-        // shows "Loading conversation…" until its history settles, never the
-        // empty welcome for the open's round trip.
-        self.history_pending(&session_id.0);
-        // A22 row 236 — the foreground follows the selected Session: the one
-        // left keeps its own live turn (now a background record), the new
-        // one shows its own (if a turn of it is still running), and it is
-        // read (`select`: `record.unread = false`, session-record-manager.ts:449).
-        let previous = self.store.active_session().unwrap_or_default();
-        let live = self.foreground_turn_of(&session_id.0);
         {
-            let mut ui = self.ui.lock().unwrap();
-            ui.switch_live(&previous, &session_id.0, live);
-            // A20 — a switch never carries one Session's live-prompt flags
-            // into another (the per-Session records stay in the ledger).
-            // A22 — they then read the selected Session's own pending
-            // interaction (its showing approval / its question), if any.
-            if previous != session_id.0 {
-                ui.clear_interaction_flags();
-                let approval = self.store.domains.approval.showing(&session_id.0).is_some();
-                let question = self.store.domains.approval.question_for(&session_id.0).is_some();
-                ui.set_pending_for_test(approval, question);
+            let _gate = self.open_apply.lock().unwrap();
+            if self.in_outage() {
+                return Err(link::NOT_CONNECTED.to_owned());
             }
+            // Retire the old authority and adopt the new selection atomically
+            // with respect to a tracked open reply.
+            let generation = self.begin_open_attempt(id, cwd.clone(), sandbox.clone());
+            crate::screens::board3::memory::invalidate();
+            crate::screens::board3::inventory::invalidate();
+            crate::screens::models::invalidate_resources(&self.store);
+            // #P4g1 row 204: remember what THIS open asked for, so the reply arm
+            // can fail closed on a different returned workspace.
+            *self.pending_open_cwd.lock().unwrap() = cwd.clone();
+            // Record the outbound frame BEFORE `cwd` moves into the params.
+            self.frames.out(
+                "session/open",
+                &serde_json::json!({
+                    "session_id": session_id.0,
+                    "profile_id": self.profile(),
+                    "cwd": cwd,
+                    "sandbox": sandbox,
+                }),
+            );
+            let params = SessionOpenParams {
+                session_id: session_id.clone(),
+                topic: None,
+                profile_id: Some(self.profile()),
+                cwd,
+                sandbox,
+                after: None,
+                client_commands: None,
+            };
+            self.trace.record(
+                self.started,
+                Direction::Out,
+                "session/open",
+                None,
+                Some(format!("session={}", session_id.0)),
+            );
+            permit.send(OutboundCommand::OpenSessionTracked { params, generation });
+            // Adopt the id we opened, so `turn/start` / `turn/interrupt` drive the
+            // session that is actually live (a fresh chat or a resume).
+            *self.session_id.lock().unwrap() = session_id.0.clone();
+            // #34b — seed the opened session NOW, synchronously: the web's
+            // tab-known registry knows the session the moment the tab is created
+            // (known-session-registry), so a session/list reply that lags the tab
+            // (the #39a row-2 gate behavior) can neither drop it nor dangle the
+            // active id. The session/open RpcResult arm re-notes idempotently.
+            self.store.note_session_opened(&session_id.0, None);
+            // A19b — the window switches NOW, before Core answers: the Session
+            // shows "Loading conversation…" until its history settles, never the
+            // empty welcome for the open's round trip.
+            self.history_pending(&session_id.0);
+            // A22 row 236 — the foreground follows the selected Session: the one
+            // left keeps its own live turn (now a background record), the new
+            // one shows its own (if a turn of it is still running), and it is
+            // read (`select`: `record.unread = false`, session-record-manager.ts:449).
+            let previous = self.store.active_session().unwrap_or_default();
+            let live = self.foreground_turn_of(&session_id.0);
+            {
+                let mut ui = self.ui.lock().unwrap();
+                ui.switch_live(&previous, &session_id.0, live);
+                // A20 — a switch never carries one Session's live-prompt flags
+                // into another (the per-Session records stay in the ledger).
+                // A22 — they then read the selected Session's own pending
+                // interaction (its showing approval / its question), if any.
+                if previous != session_id.0 {
+                    ui.clear_interaction_flags();
+                    let approval = self.store.domains.approval.showing(&session_id.0).is_some();
+                    let question = self.store.domains.approval.question_for(&session_id.0).is_some();
+                    ui.set_pending_for_test(approval, question);
+                }
+            }
+            self.store.domains.session.set_unread(&session_id.0, false);
+            self.store.set_active(Some(session_id.0.clone()));
+            *self.workspace_opened.lock().unwrap() = true;
+            self.watch_open_timeout(session_id.0.clone(), generation);
         }
-        self.store.domains.session.set_unread(&session_id.0, false);
-        self.store.set_active(Some(session_id.0.clone()));
         if let Err(e) = self.refresh_sessions().await {
             ::log::warn!("octoscode: session/list after open: {e}");
         }
-        *self.workspace_opened.lock().unwrap() = true;
         ::log::info!("octoscode: workspace open requested for {}", session_id.0);
         Ok(session_id.0)
     }
@@ -2392,7 +2718,8 @@ impl Conversation {
     /// Open a specific session id — the resume path (an id the server listed),
     /// or a freshly minted one from [`Conversation::fresh_session_id`].
     pub async fn open_session(&self, id: &str, cwd: Option<String>) -> Result<String, String> {
-        self.open_workspace_as(id, cwd).await
+        let sandbox = self.pending_open_sandbox(id);
+        self.open_workspace_with(id, cwd, sandbox).await
     }
 
     /// Open a server-attested history row with its complete storage identity.
@@ -2479,6 +2806,42 @@ impl Conversation {
             .any(|f| f == crate::screens::session_defaults::SANDBOX_FEATURE);
         let sandbox = crate::screens::session_defaults::open_sandbox(&defaults.value, advertised);
         self.open_workspace_with(&id, cwd, sandbox).await
+    }
+
+    /// #19 — the active chat a New chat keeps instead of minting another
+    /// ([`keeps_empty_chat`]); `None` = mint one. Read from this client's
+    /// state: a chat it did not mint (a resumed or listed one) is never kept,
+    /// whatever its transcript shows.
+    pub fn empty_chat_to_keep(&self, scope: NewChatScope<'_>) -> Option<String> {
+        let session = self.session_id();
+        if self.store.active_session().as_deref() != Some(session.as_str())
+            || !self.fresh_ids.lock().unwrap().contains(&session)
+        {
+            return None;
+        }
+        let queue = self.store.domains.composer.snapshot(&session);
+        // Still going out: the candidate this open began (a refusal disposes it).
+        let generation = self.generation();
+        let opening = self
+            .candidate
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.session == session && c.generation == generation);
+        let text = self.ui.lock().unwrap().draft();
+        let chat = ActiveChat {
+            minted_here: true,
+            open_live: opening
+                || (self.store.domains.session.is_record(&session)
+                    && !self.history.lock().unwrap().contains_key(&session)),
+            transcript_empty: self.store.domains.session.timeline.len(&session) == 0,
+            turn_pending: queue.active.is_some() || !queue.pending.is_empty() || self.live_turn_of(&session).is_some(),
+            draft: !text.trim().is_empty()
+                || crate::screens::media::drafts_for_session(&session).is_some_and(|d| !d.is_empty())
+                || crate::screens::composer_drafts::pending(self, &session) > 0,
+            workspace_root: self.store.domains.session.workspace_root(&session),
+        };
+        keeps_empty_chat(&chat, scope).then_some(session)
     }
 
     /// A15 — fold one ACCEPTED canonical hydrate into `session`'s transcript:
@@ -2786,6 +3149,12 @@ impl Conversation {
                     conn.note_outage(&self.http_base, None, false);
                 }
             }
+            (C::Failed, _) if self.auth_expired.load(std::sync::atomic::Ordering::SeqCst) => {
+                // A fresh transport would carry the same refused credential:
+                // no outage to retain, the window returns to the Connect card.
+                conn.end_outage();
+                self.link.mark_dead();
+            }
             (C::Failed, _) => {
                 if conn.ever_live() && conn.note_outage(&self.http_base, None, false) {
                     // Retained: a fresh transport keeps re-dialing (its own
@@ -2804,6 +3173,13 @@ impl Conversation {
             }
             _ => {}
         }
+    }
+
+    /// Whether the server ended this connection with `auth_expired`, once:
+    /// the Connect card reports it a single time.
+    pub fn take_auth_expired(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.auth_expired.load(SeqCst) && !self.auth_expired_reported.swap(true, SeqCst)
     }
 
     /// A12 — the banner's "Retry now": re-dial at once instead of waiting
@@ -2842,32 +3218,34 @@ impl Conversation {
     /// open's reply arm (every open hydrates), so a refused re-open asks for
     /// nothing and an accepted one asks exactly once.
     fn reopen_after_reconnect(&self) {
+        let _gate = self.open_apply.lock().unwrap();
         let session = self.session_id();
         let cwd = self.store.domains.session.workspace_root(&session);
         // A15 — the dropped socket's in-flight hydrates are never answered.
         self.hydrate_gen.lock().unwrap().clear();
-        *self.open_seq.lock().unwrap() += 1;
-        // A22 row 203 — the re-open is prepared like any open: the Session's
-        // live events wait for its hydrate (the web's recovery buffer,
-        // `active-session-runtime.ts` `#enqueueRecovery`).
-        self.begin_candidate(&session);
+        let sandbox = self.pending_open_sandbox(&session);
+        let generation = self.begin_open_attempt(&session, cwd.clone(), sandbox.clone());
         *self.pending_open_cwd.lock().unwrap() = cwd.clone();
         let params = SessionOpenParams {
             session_id: octos_core::SessionKey(session.clone()),
             topic: None,
             profile_id: Some(self.profile()),
             cwd,
-            sandbox: None,
+            sandbox,
             after: None,
             client_commands: None,
         };
         self.frames
             .out("session/open", &serde_json::json!({"session_id": session, "reconnect": true, "cwd": params.cwd}));
-        match self.cmd_tx.try_send(OutboundCommand::OpenSession(params)) {
+        match self.cmd_tx.try_send(OutboundCommand::OpenSessionTracked { params, generation }) {
             Ok(()) => {
+                self.watch_open_timeout(session.clone(), generation);
                 ::log::info!("octoscode: reconnect — re-opened {session} (generation {})", self.generation());
             }
-            Err(e) => ::log::warn!("octoscode: reconnect re-open of {session} failed: {e}"),
+            Err(e) => {
+                self.settle_open_attempt(&session, generation, OpenPhase::Failed);
+                ::log::warn!("octoscode: reconnect re-open of {session} failed: {e}");
+            }
         }
     }
 
@@ -2925,6 +3303,7 @@ impl Conversation {
     /// catalog rows projected. A failed read changes nothing (the web keeps
     /// the last attested rows, `:210-222`).
     pub async fn refresh_sessions(&self) -> Result<usize, ClientError> {
+        let _reading = ListRead::begin();
         let params = self.catalog_params();
         let result = self
             .client
@@ -3067,6 +3446,9 @@ impl Conversation {
                     reason: e,
                 });
             }
+        }
+        if self.hold_for_open(&self.session_id()) {
+            return Ok(String::new());
         }
         // #34a row 209 — a slash command is LOCAL on the web: it never
         // reaches the model, and a failed/unknown command restores the input
@@ -3215,6 +3597,25 @@ impl Conversation {
             makepad_widgets::log!("[octoscode] submit held: the last response's outcome is unknown");
             return Ok(String::new());
         }
+        // n12g (E10 3): a desktop's + attaches without a sheet, so what it
+        // attached goes up with the message, as Mail sends its attachments:
+        // every image not yet uploaded is uploaded here first. One that fails
+        // keeps the prompt and the draft (below), and its chip says so.
+        if crate::desk::active() {
+            let drafts = crate::screens::media::drafts_for_session(&session);
+            // A second Send while they go up waits for the first: the chips say "Uploading…".
+            if drafts.as_ref().is_some_and(|d| d.uploading()) {
+                makepad_widgets::log!("[octoscode] submit held: attachments still uploading (draft kept)");
+                return Ok(String::new());
+            }
+            let pending = drafts.is_some_and(|d| !d.upload_candidates().is_empty());
+            if pending {
+                match crate::screens::board3::images::upload(self).await {
+                    Ok(note) => makepad_widgets::log!("[octoscode] attachments uploaded before the send: {note}"),
+                    Err(e) => makepad_widgets::log!("[octoscode] attachments upload before the send failed: {e}"),
+                }
+            }
+        }
         // A4 — the AttachmentsDialog's draft rides THIS turn when every image
         // is uploaded; any row not yet uploaded refuses the send and keeps
         // both the prompt and the draft (`session-composer-drafts.ts:183-188`).
@@ -3301,6 +3702,15 @@ impl Conversation {
 
     fn dispatch(&self, evt: &TransportEvent) -> FlowEvent {
         match evt {
+            TransportEvent::AuthExpired => {
+                self.auth_expired
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                makepad_widgets::log!(
+                    "[octoscode] link: {} closed the connection (auth_expired)",
+                    self.http_base
+                );
+                FlowEvent::Other("auth_expired".to_owned())
+            }
             TransportEvent::ConnectionState(s) => {
                 // A12 — a voluntary leave (Disconnect / Forget / a confirmed
                 // stop: the store reads Offline) is final for this
@@ -3373,7 +3783,33 @@ impl Conversation {
                 self.store.set_capabilities(accepted);
                 FlowEvent::Capabilities(n)
             }
-            TransportEvent::RpcResult(LifecycleResult::SessionOpen(r)) => {
+            TransportEvent::SessionOpenTrackedError { session_id, generation, error } => {
+                let _gate = self.open_apply.lock().unwrap();
+                self.reject_tracked_open(session_id, *generation, error, false)
+            }
+            TransportEvent::RpcResult(LifecycleResult::SessionOpen(r))
+            | TransportEvent::SessionOpenTracked { result: r, .. } => {
+                // Keep the generation check and every adoption of this reply
+                // atomic with respect to a newer session selection.
+                let _gate = match evt {
+                    TransportEvent::SessionOpenTracked { .. } => Some(self.open_apply.lock().unwrap()),
+                    _ => None,
+                };
+                let tracked = match evt {
+                    TransportEvent::SessionOpenTracked { session_id, generation, capabilities, .. } => {
+                        let Some(attempt) = self.current_open_attempt(session_id, *generation) else {
+                            return FlowEvent::Other("stale session/open reply".to_owned());
+                        };
+                        if r.opened.session_id.0 != *session_id {
+                            let error = octos_core::ui_protocol::RpcError::invalid_params(
+                                "The server opened a different chat.".to_owned());
+                            return self.reject_tracked_open(session_id, *generation, &error, false);
+                        }
+                        self.store.set_capabilities(capabilities.raw.keys().cloned().collect());
+                        Some((session_id.as_str(), *generation, attempt))
+                    }
+                    _ => None,
+                };
                 // #P4g1 row 204: a resume that ASKED for a workspace must not
                 // accept an open that answers a different one — the web's
                 // `validateCandidateWorkspace` throws "The server opened a
@@ -3382,11 +3818,25 @@ impl Conversation {
                 // and may be canonicalized, exactly like the web's
                 // `requireExactWorkspace = false` default.) Fail closed:
                 // record the reject, never adopt this open's authority.
-                let requested = self.pending_open_cwd.lock().unwrap().take();
+                let requested = match &tracked {
+                    Some((_, _, attempt)) => attempt.cwd.clone(),
+                    None => self.pending_open_cwd.lock().unwrap().take(),
+                };
                 if let (Some(req), Some(actual)) =
                     (requested.as_deref(), r.opened.workspace_root.as_deref())
                 {
-                    if !req.is_empty() && req != actual {
+                    // A hosted kernel and this client share a filesystem. The
+                    // coding scope resolves symlinks before opening a session;
+                    // that spelling change must not look like another folder.
+                    // Remote paths belong to the server, so keep their exact
+                    // comparison. Failed resolutions establish no additional identity.
+                    let same_workspace = req == actual || (self.is_hosted()
+                        && std::path::Path::new(req).is_absolute()
+                        && std::path::Path::new(actual).is_absolute()
+                        && std::fs::canonicalize(req).ok()
+                            .zip(std::fs::canonicalize(actual).ok())
+                            .is_some_and(|(requested, opened)| requested == opened));
+                    if !req.is_empty() && !same_workspace {
                         ::log::warn!(
                             "octoscode: session/open returned workspace {actual:?} for requested {req:?} — open rejected"
                         );
@@ -3412,7 +3862,21 @@ impl Conversation {
                             &r.opened.session_id.0,
                             "The server opened a different workspace from this conversation's.".to_owned(),
                         );
+                        if let Some((session, generation, _)) = tracked {
+                            self.settle_open_attempt(session, generation, OpenPhase::Failed);
+                        }
                         return FlowEvent::Other("session/open-workspace-mismatch".to_owned());
+                    }
+                }
+                // History's wait starts when the server confirms the open,
+                // not while the open itself was still in flight. Retain its
+                // already-buffered notifications under that same candidate.
+                if let Some((session, generation, _)) = &tracked {
+                    let mut candidate = self.candidate.lock().unwrap();
+                    if let Some(cand) = candidate.as_mut().filter(|c|
+                        c.session == *session && c.generation == *generation)
+                    {
+                        cand.started = Instant::now();
                     }
                 }
                 // A22 row 203 — the reply names the Session the candidate is
@@ -3560,6 +4024,23 @@ impl Conversation {
                         &r.opened.session_id.0,
                         r.opened.workspace_root.as_deref(),
                     );
+                }
+                if let Some((session, generation, _)) = tracked {
+                    self.settle_open_attempt(session, generation, OpenPhase::Ready);
+                }
+                // Both picker entrypoints defer hosted navigation until this
+                // accepted reply. Use the same root as the session, and retire
+                // only this request's alias from the bounded navigation cache.
+                if self.is_hosted() && explicit {
+                    if let (Some(requested), Some(opened)) =
+                        (requested.as_deref(), r.opened.workspace_root.as_deref())
+                    {
+                        let recents = crate::screens::recents::remember_hosted_workspace(
+                            &*crate::screens::recents::store(), &crate::screens::recents::endpoint(),
+                            requested, opened, crate::screens::recents::now_ms(),
+                        );
+                        crate::screens::board1::set_recent_workspaces(recents);
+                    }
                 }
                 self.settle_open_watch(Ok(r.opened.session_id.0.clone()));
                 FlowEvent::WorkspaceOpened(r.opened.session_id.0.clone())
@@ -3806,7 +4287,7 @@ impl Conversation {
                     // when no surface would, the error toast (never during a
                     // re-dial: the banner above owns that refusal).
                     let restoring = self.store.outage().is_some_and(|o| o.restoring);
-                    self.on_open_error(error, !restoring);
+                    self.on_open_error(error, !restoring, None);
                 }
                 // A19b — a refused history read: retried once with the
                 // Session's folder, else shown.
@@ -4122,7 +4603,8 @@ fn trace_params(evt: &TransportEvent) -> serde_json::Value {
         TransportEvent::EphemeralNotification { payload } => {
             octoscode_client::trace::wire_params(payload)
         }
-        TransportEvent::RpcResult(LifecycleResult::SessionOpen(r)) => serde_json::json!({
+        TransportEvent::RpcResult(LifecycleResult::SessionOpen(r))
+        | TransportEvent::SessionOpenTracked { result: r, .. } => serde_json::json!({
             "session_id": r.opened.session_id.0,
             "cursor": r.opened.cursor.as_ref().map(|c| serde_json::json!({"stream": c.stream, "seq": c.seq})),
             "capabilities": r.opened.capabilities,
@@ -4138,6 +4620,9 @@ fn trace_params(evt: &TransportEvent) -> serde_json::Value {
         TransportEvent::RpcError { method, error, .. } => {
             serde_json::json!({"method": method, "code": error.code, "message": error.message})
         }
+        TransportEvent::SessionOpenTrackedError { session_id, error, .. } => {
+            serde_json::json!({"session_id": session_id, "code": error.code, "message": error.message})
+        }
         other => serde_json::json!({ "debug": format!("{other:?}") }),
     }
 }
@@ -4145,8 +4630,11 @@ fn trace_params(evt: &TransportEvent) -> serde_json::Value {
 fn trace_method(evt: &TransportEvent) -> String {
     match evt {
         TransportEvent::ConnectionState(s) => format!("state:{s:?}"),
+        TransportEvent::AuthExpired => "auth_expired".to_owned(),
         TransportEvent::CapabilityNegotiated(_) => "capabilities".to_owned(),
-        TransportEvent::RpcResult(LifecycleResult::SessionOpen(_)) => "session/open".to_owned(),
+        TransportEvent::RpcResult(LifecycleResult::SessionOpen(_))
+        | TransportEvent::SessionOpenTracked { .. } => "session/open".to_owned(),
+        TransportEvent::SessionOpenTrackedError { .. } => "error:session/open".to_owned(),
         TransportEvent::RpcResult(LifecycleResult::TurnStart(_)) => "turn/start".to_owned(),
         TransportEvent::RpcResult(LifecycleResult::TurnInterrupt(_)) => "turn/interrupt".to_owned(),
         TransportEvent::RpcError { method, .. } => format!("error:{method}"),
@@ -4364,5 +4852,136 @@ mod tests {
             "the id is profile-scoped, like the web's bindWebSessionIdToProfile; got {a:?}"
         );
         assert!(a.starts_with("dsflash:api:code-"), "OctosCode's own chat id, as the web's is web-<uuid>; got {a:?}");
+    }
+
+    fn empty_chat(root: Option<&str>) -> ActiveChat {
+        ActiveChat {
+            minted_here: true,
+            open_live: true,
+            transcript_empty: true,
+            turn_pending: false,
+            draft: false,
+            workspace_root: root.map(str::to_owned),
+        }
+    }
+
+    /// #19 — a New chat keeps an active chat nothing was said in, and mints
+    /// one whenever the active chat has a turn, a draft or server history.
+    #[test]
+    fn issue19_a_new_chat_keeps_only_an_empty_chat() {
+        let chat = empty_chat(Some("/w/app"));
+        assert!(keeps_empty_chat(&chat, NewChatScope::Any), "an empty chat is kept");
+        let not_kept = [
+            ("a turn in its transcript", ActiveChat { transcript_empty: false, ..chat.clone() }),
+            ("a turn queued or running", ActiveChat { turn_pending: true, ..chat.clone() }),
+            ("an unsent draft", ActiveChat { draft: true, ..chat.clone() }),
+            ("a chat this client did not mint", ActiveChat { minted_here: false, ..chat.clone() }),
+            ("a refused open / a failed history read", ActiveChat { open_live: false, ..chat.clone() }),
+        ];
+        for (why, c) in not_kept {
+            assert!(!keeps_empty_chat(&c, NewChatScope::Any), "{why}: a new chat is minted");
+            assert!(!keeps_empty_chat(&c, NewChatScope::Workspace(Some("/w/app"))), "{why} (workspace)");
+        }
+    }
+
+    /// #19 — a workspace's New chat keeps the empty chat only when it is
+    /// that workspace's; another workspace's empty chat gets a new one.
+    #[test]
+    fn issue19_a_workspace_new_chat_keeps_only_that_workspaces_empty_chat() {
+        let chat = empty_chat(Some("/w/app"));
+        assert!(keeps_empty_chat(&chat, NewChatScope::Workspace(Some("/w/app"))));
+        assert!(keeps_empty_chat(&chat, NewChatScope::Workspace(Some("/w/app/"))), "a trailing slash is the same folder");
+        assert!(!keeps_empty_chat(&chat, NewChatScope::Workspace(Some("/w/other"))), "another workspace");
+        assert!(!keeps_empty_chat(&chat, NewChatScope::Workspace(None)), "the server-default group is not /w/app");
+        // The path-less group is the chat whose workspace the server never named.
+        let unnamed = empty_chat(None);
+        assert!(keeps_empty_chat(&unnamed, NewChatScope::Workspace(None)));
+        assert!(!keeps_empty_chat(&unnamed, NewChatScope::Workspace(Some("/w/app"))));
+        assert!(keeps_empty_chat(&unnamed, NewChatScope::Any), "the sidebar's New chat keeps it wherever it is");
+    }
+
+    /// A loopback HTTP stub: answers ONE request with `status` and `body`,
+    /// and returns the request line it saw.
+    fn one_shot_http(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr").to_string();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let line = String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let resp = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            line
+        });
+        (addr, server)
+    }
+
+    /// The solo login a tokenless connect carries: the session token and
+    /// the local user, from the HTTP origin of whatever address was typed
+    /// (here the socket URL).
+    #[tokio::test]
+    async fn the_solo_login_returns_the_session_token_and_user() {
+        let (addr, server) = one_shot_http(
+            "200 OK",
+            r#"{"token":"solo-session","user":{"id":"solotest"}}"#,
+        );
+        let got = Conversation::solo_login(&format!("ws://{addr}/api/ui-protocol/ws")).await;
+        assert_eq!(
+            got,
+            SoloLogin::Session {
+                token: "solo-session".to_owned(),
+                user: "solotest".to_owned(),
+            }
+        );
+        assert_eq!(server.join().unwrap(), "POST /api/auth/solo HTTP/1.1");
+    }
+
+    /// A `--solo` server with no local owner yet answers 404: the connect
+    /// says so instead of dialing with an empty token.
+    #[tokio::test]
+    async fn a_solo_server_without_a_profile_answers_no_profile() {
+        let (addr, server) = one_shot_http("404 Not Found", "{}");
+        assert_eq!(
+            Conversation::solo_login(&format!("http://{addr}")).await,
+            SoloLogin::NoProfile
+        );
+        server.join().unwrap();
+    }
+
+    /// A server that refuses the solo login (not `--solo`): no session, so
+    /// the connect keeps its empty token.
+    #[tokio::test]
+    async fn a_refused_solo_login_is_unavailable() {
+        let (addr, server) = one_shot_http("403 Forbidden", "{}");
+        assert_eq!(
+            Conversation::solo_login(&format!("http://{addr}")).await,
+            SoloLogin::Unavailable
+        );
+        server.join().unwrap();
+    }
+
+    /// A non-loopback address is never asked: the server only honours a
+    /// loopback solo login, and an unreachable host would hold the connect
+    /// until the timeout (192.0.2.1 is TEST-NET-1, it never answers).
+    #[tokio::test]
+    async fn a_remote_address_is_not_asked() {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            Conversation::solo_login("http://192.0.2.1:50190").await,
+            SoloLogin::Unavailable
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 }
