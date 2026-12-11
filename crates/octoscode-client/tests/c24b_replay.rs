@@ -429,7 +429,7 @@ fn replay() -> (
         if f.dir != "in" || f.error.is_some() {
             continue;
         }
-        match octos_core::app_ui::AppUiBackendEvent::from_method_and_params(&f.method, f.body.clone())
+        match octos_ui_protocol::ui_protocol::UiNotification::from_method_and_params(&f.method, f.body.clone())
         {
             Ok(n) => {
                 reg.dispatch(&n);

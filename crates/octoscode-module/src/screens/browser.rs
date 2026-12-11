@@ -1050,7 +1050,7 @@ pub async fn create(conv: &crate::flow::Conversation, parent: String, name: Stri
 pub mod local {
     use std::path::{Path, PathBuf};
 
-    use octos_core::ui_protocol::RpcError;
+    use octos_ui_protocol::ui_protocol::RpcError;
     use octoscode_client::domains::profile::{WorkspaceCreateResult, WorkspaceFolderEntry, WorkspaceListResult};
     use octoscode_client::ClientError;
 
@@ -1344,7 +1344,7 @@ mod tests {
     fn a_typed_rpc_refusal_is_read_from_its_data_kind() {
         let e = octoscode_client::ClientError::Rpc {
             method: "onboarding/workspace_list".into(),
-            error: octos_core::ui_protocol::RpcError {
+            error: octos_ui_protocol::ui_protocol::RpcError {
                 code: -32602,
                 message: "workspace_list: permission denied at /private".into(),
                 data: Some(serde_json::json!({"kind": "workspace_list_permission_denied", "banned_root": "/private"})),

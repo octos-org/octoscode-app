@@ -682,7 +682,7 @@ where
         None => {
             set_phase(t, Phase::CreatingProfile);
             let created = client
-                .call::<ProfileLocalCreate>(octos_core::ui_protocol::ProfileLocalCreateParams {
+                .call::<ProfileLocalCreate>(octos_ui_protocol::ui_protocol::ProfileLocalCreateParams {
                     requested_id: Some(profile_id.to_owned()),
                     name: profile_name.to_owned(),
                     username: String::new(),

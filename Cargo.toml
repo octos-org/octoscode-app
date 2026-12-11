@@ -23,9 +23,11 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-# Protocol types (RpcError, Capabilities, the method-name constants, the
-# `*Params`/`*Result` shapes). The octos revision is OctoSense's own pin.
-octos-core = { git = "https://github.com/octos-org/octos.git", rev = "b0759a57719fd35b3a2da1c5d969bc67538ed516" }
+# Identity types (SessionKey, TaskId, TurnId) from octos-core; protocol types
+# (RpcError, Capabilities, the method-name constants, the `*Params`/`*Result`
+# shapes) from octos-ui-protocol. The octos revision is OctoSense's own pin.
+octos-core = { git = "https://github.com/octos-org/octos.git", rev = "e043308a13e7a222a423fa20e230460c776ed002" }
+octos-ui-protocol = { git = "https://github.com/octos-org/octos.git", rev = "e043308a13e7a222a423fa20e230460c776ed002" }
 # The extracted WebSocket client has no OctoSense kernel dependency.
 octos-app-transport = { package = "octoscode-transport", path = "crates/octoscode-transport" }
 # Our crates.

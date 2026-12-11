@@ -20,6 +20,7 @@ octoscode-client = { workspace = true }
 octoscode-store = { workspace = true }
 
 octos-core = { workspace = true }
+octos-ui-protocol = { workspace = true }
 octos-app-transport = { workspace = true }
 # #32h: the solo-profile discovery POST (api/auth/solo) before the WS upgrade.
 reqwest = { workspace = true }

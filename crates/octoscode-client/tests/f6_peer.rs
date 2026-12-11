@@ -7,8 +7,8 @@
 //! contract without a socket.
 use std::sync::{Arc, Mutex};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{methods, RpcError};
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{methods, RpcError};
 use octos_app_transport::OutboundCommand;
 use octoscode_store::Store;
 use tokio::sync::mpsc;

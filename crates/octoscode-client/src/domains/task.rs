@@ -16,9 +16,9 @@
 //! - typed wrappers: `src-web/packages/client/src/client.ts:604,612,631,642`.
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
-use octos_core::ui_protocol::{
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::{
     PlanUpdatedEvent, TaskArtifactListParams, TaskArtifactListResult, TaskArtifactReadParams,
     TaskArtifactReadResult, TaskCancelParams, TaskCancelResult, TaskListParams, TaskListResult,
     TaskOutputDeltaEvent, TaskUpdatedEvent,
@@ -180,9 +180,9 @@ impl NotificationHandler for PlanUpdatedHandler {
                     id: item.id.clone(),
                     title: item.title.clone(),
                     status: match item.status {
-                        octos_core::ui_protocol::PlanItemStatus::Pending => "pending",
-                        octos_core::ui_protocol::PlanItemStatus::InProgress => "in_progress",
-                        octos_core::ui_protocol::PlanItemStatus::Completed => "completed",
+                        octos_ui_protocol::ui_protocol::PlanItemStatus::Pending => "pending",
+                        octos_ui_protocol::ui_protocol::PlanItemStatus::InProgress => "in_progress",
+                        octos_ui_protocol::ui_protocol::PlanItemStatus::Completed => "completed",
                     }
                     .to_owned(),
                     priority: item.priority.clone(),
@@ -203,8 +203,8 @@ impl NotificationHandler for PlanUpdatedHandler {
 
 /// The wire (snake_case) form of `TaskRuntimeState`
 /// (`octos-core/src/ui_protocol.rs:5673`).
-fn task_state_wire(state: octos_core::ui_protocol::TaskRuntimeState) -> &'static str {
-    use octos_core::ui_protocol::TaskRuntimeState as S;
+fn task_state_wire(state: octos_ui_protocol::ui_protocol::TaskRuntimeState) -> &'static str {
+    use octos_ui_protocol::ui_protocol::TaskRuntimeState as S;
     match state {
         S::Pending => "pending",
         S::Running => "running",
@@ -230,14 +230,14 @@ pub struct TaskOutputRead;
 
 impl Method for TaskOutputRead {
     const NAME: &'static str = methods::TASK_OUTPUT_READ;
-    type Params = octos_core::ui_protocol::TaskOutputReadParams;
-    type Result = octos_core::ui_protocol::TaskOutputReadResult;
+    type Params = octos_ui_protocol::ui_protocol::TaskOutputReadParams;
+    type Result = octos_ui_protocol::ui_protocol::TaskOutputReadResult;
 }
 
 #[cfg(test)]
 mod output_cursor_tests {
     use super::*;
-    use octos_core::ui_protocol::OutputCursor;
+    use octos_ui_protocol::ui_protocol::OutputCursor;
 
     /// #P4b g-timeline [18]: `task/output/delta` carries a byte cursor and the
     /// fold must be offset-checked like the web's appendTaskOutputDelta

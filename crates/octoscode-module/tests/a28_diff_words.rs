@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use octos_core::ui_protocol::{DiffPreviewFile, DiffPreviewLine};
+use octos_ui_protocol::ui_protocol::{DiffPreviewFile, DiffPreviewLine};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;

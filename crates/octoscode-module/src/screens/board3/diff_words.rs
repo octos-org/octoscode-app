@@ -27,7 +27,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use octos_core::ui_protocol::{DiffPreviewFile, DiffPreviewLine, DiffPreviewLineKind};
+use octos_ui_protocol::ui_protocol::{DiffPreviewFile, DiffPreviewLine, DiffPreviewLineKind};
 
 use crate::highlight::{self, Carry, Tok};
 

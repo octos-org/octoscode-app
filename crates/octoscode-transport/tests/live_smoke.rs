@@ -27,7 +27,7 @@ use octos_app_transport::{
     TransportConfig, TransportEvent, ws,
 };
 use octos_core::SessionKey;
-use octos_core::ui_protocol::{
+use octos_ui_protocol::ui_protocol::{
     InputItem, SessionOpenParams, TurnId, TurnStartParams, UiNotification, methods,
 };
 use url::Url;
@@ -66,6 +66,8 @@ async fn live_smoke_session_open_and_turn() {
     let session_id = SessionKey::new("smoke", &uuid_short());
     let open = SessionOpenParams {
         session_id: session_id.clone(),
+        session_ref: None,
+        work_mode: None,
         topic: None,
         profile_id: Some(profile.clone()),
         cwd: None,

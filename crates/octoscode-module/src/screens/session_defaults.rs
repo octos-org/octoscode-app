@@ -312,8 +312,8 @@ pub fn reset_cache() {
 pub fn open_sandbox(
     defaults: &SessionDefaults,
     advertised: bool,
-) -> Option<octos_core::ui_protocol::SessionSandboxParams> {
-    (defaults.sandbox.enabled && advertised).then(|| octos_core::ui_protocol::SessionSandboxParams {
+) -> Option<octos_ui_protocol::ui_protocol::SessionSandboxParams> {
+    (defaults.sandbox.enabled && advertised).then(|| octos_ui_protocol::ui_protocol::SessionSandboxParams {
         enabled: Some(true),
         network_access: Some(defaults.sandbox.network_access),
         read_allow_paths: defaults.sandbox.read_allow_paths.clone(),

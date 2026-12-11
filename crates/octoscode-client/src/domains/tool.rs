@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::domains::tool::{McpServer, McpStatus, McpSummary};
 use octoscode_store::Store;
 

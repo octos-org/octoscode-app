@@ -22,7 +22,7 @@ use std::sync::Arc;
 use octos_app_transport::{
     ws, Capabilities, ProfileId, SecretString, TransportConfig, TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_client::domains;
 use octoscode_client::trace::{wire_params, FrameTrace};
 use octoscode_client::{Client, Registry};
@@ -350,7 +350,7 @@ fn a_recorded_read_only_result_decodes_with_its_typed_result() {
         panic!("the fixture must carry a task/list result");
     };
     // The body recorded for a result is the `result` object itself.
-    let decoded: Result<octos_core::ui_protocol::TaskListResult, _> =
+    let decoded: Result<octos_ui_protocol::ui_protocol::TaskListResult, _> =
         serde_json::from_value(value.clone());
     assert!(
         decoded.is_ok(),

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::Store;
 
 use crate::method::Method;
@@ -71,6 +71,6 @@ pub struct DiffPreviewGet;
 
 impl Method for DiffPreviewGet {
     const NAME: &'static str = methods::DIFF_PREVIEW_GET;
-    type Params = octos_core::ui_protocol::DiffPreviewGetParams;
-    type Result = octos_core::ui_protocol::DiffPreviewGetResult;
+    type Params = octos_ui_protocol::ui_protocol::DiffPreviewGetParams;
+    type Result = octos_ui_protocol::ui_protocol::DiffPreviewGetResult;
 }

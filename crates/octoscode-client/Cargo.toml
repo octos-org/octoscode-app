@@ -8,6 +8,7 @@ description = "Typed UI-Protocol client for octoscode-app: one Method per RPC, a
 
 [dependencies]
 octos-core = { workspace = true }
+octos-ui-protocol = { workspace = true }
 octos-app-transport = { workspace = true }
 octoscode-store = { workspace = true }
 serde = { workspace = true }

@@ -351,8 +351,11 @@ pub const SETTLE: &str =
 /// rejects a reply belonging to another Session.
 pub async fn read_history(client: &Client, session_id: &str) -> Result<Value, String> {
     let reply = client
-        .call::<SessionHydrate>(octos_core::ui_protocol::SessionHydrateParams {
+        .call::<SessionHydrate>(octos_ui_protocol::ui_protocol::SessionHydrateParams {
             session_id: octos_core::SessionKey(session_id.to_owned()),
+            // A first read, not a continuation of a bounded range; absent on
+            // the wire, as before.
+            message_cursor: None,
             include: vec![
                 "messages".to_owned(),
                 "turns".to_owned(),
@@ -485,8 +488,8 @@ pub async fn rewind_conversation(
     let target = resolve_checkpoint(messages_of(&fresh), selected).ok_or_else(|| {
         "History changed. Reload the checkpoint picker.".to_owned()
     })?;
-    let rollback: octos_core::ui_protocol::SessionRollbackResult = client
-        .call::<SessionRollback>(octos_core::ui_protocol::SessionRollbackParams {
+    let rollback: octos_ui_protocol::ui_protocol::SessionRollbackResult = client
+        .call::<SessionRollback>(octos_ui_protocol::ui_protocol::SessionRollbackParams {
             session_id: octos_core::SessionKey(session_id.to_owned()),
             num_turns: target.num_turns as u32,
         })
@@ -520,8 +523,8 @@ pub async fn fork_conversation(
     if !valid_fork_chat_id(new_chat_id) {
         return Err("Choose a valid conversation name.".to_owned());
     }
-    let fork: octos_core::ui_protocol::SessionForkResult = client
-        .call::<SessionFork>(octos_core::ui_protocol::SessionForkParams {
+    let fork: octos_ui_protocol::ui_protocol::SessionForkResult = client
+        .call::<SessionFork>(octos_ui_protocol::ui_protocol::SessionForkParams {
             session_id: octos_core::SessionKey(session_id.to_owned()),
             new_chat_id: new_chat_id.trim().to_owned(),
             copy_messages,

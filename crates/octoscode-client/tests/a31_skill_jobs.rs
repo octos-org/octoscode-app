@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use octos_core::app_ui::AppUiBackendEvent;
+use octos_ui_protocol::ui_protocol::UiNotification as AppUiBackendEvent;
 use octoscode_client::domains;
 use octoscode_client::registry::Registry;
 use octoscode_store::domains::skill_jobs::JobStatus;

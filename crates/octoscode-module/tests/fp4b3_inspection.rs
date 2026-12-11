@@ -115,16 +115,16 @@ async fn turn_state_get_decodes_the_recorded_result_through_the_typed_path() {
 
     // Params built through the wire types (TurnId is a UUID — the recorded
     // active-turn id parses).
-    let params: octos_core::ui_protocol::TurnStateGetParams =
+    let params: octos_ui_protocol::ui_protocol::TurnStateGetParams =
         serde_json::from_value(json!({
             "session_id": "dsflash:main",
             "turn_id": "01920000-0000-7000-8000-00000000023a"
         }))
         .expect("the recorded params decode into the core type");
-    let r: octos_core::ui_protocol::TurnStateGetResult =
+    let r: octos_ui_protocol::ui_protocol::TurnStateGetResult =
         client.call::<TurnStateGet>(params).await.expect("typed call");
 
-    assert_eq!(r.state, octos_core::ui_protocol::TurnLifecycleState::Unknown,
+    assert_eq!(r.state, octos_ui_protocol::ui_protocol::TurnLifecycleState::Unknown,
         "the recorded state was pre-turn 'unknown'");
     assert_eq!(r.session_id.0, "dsflash:main");
     assert_eq!(r.turn_id.0.to_string(), "01920000-0000-7000-8000-00000000023a",
@@ -138,10 +138,10 @@ async fn thread_graph_get_reads_current_head_through_the_typed_path() {
     spawn_responder(rx);
     let client = Client::new(tx);
 
-    let params: octos_core::ui_protocol::ThreadGraphGetParams =
+    let params: octos_ui_protocol::ui_protocol::ThreadGraphGetParams =
         serde_json::from_value(json!({"session_id": "dsflash:main"}))
             .expect("params decode (at absent = current head)");
-    let r: octos_core::ui_protocol::ThreadGraphGetResult =
+    let r: octos_ui_protocol::ui_protocol::ThreadGraphGetResult =
         client.call::<ThreadGraphGet>(params).await.expect("typed call");
 
     assert_eq!(r.cursor.seq, 278);
@@ -156,10 +156,10 @@ async fn approval_scopes_list_decodes_through_the_typed_path() {
     spawn_responder(rx);
     let client = Client::new(tx);
 
-    let params: octos_core::ui_protocol::ApprovalScopesListParams =
+    let params: octos_ui_protocol::ui_protocol::ApprovalScopesListParams =
         serde_json::from_value(json!({"session_id": "dsflash:main"}))
             .expect("params decode");
-    let r: octos_core::ui_protocol::ApprovalScopesListResult =
+    let r: octos_ui_protocol::ui_protocol::ApprovalScopesListResult =
         client.call::<ApprovalScopesList>(params).await.expect("typed call");
 
     assert!(r.scopes.is_empty(), "the recorded probe session had no standing scopes");

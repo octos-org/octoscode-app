@@ -19,7 +19,7 @@ use std::time::Duration;
 use octos_app_transport::{
     ws, Capabilities, ProfileId, SecretString, TransportConfig,
 };
-use octos_core::ui_protocol::SessionOpenParams;
+use octos_ui_protocol::ui_protocol::SessionOpenParams;
 use octoscode_client::domains::task::{TaskArtifactList, TaskArtifactRead, TaskList};
 use octoscode_client::domains::tool::{McpStatusList, McpStatusListParams};
 use octoscode_client::{Client, ClientError, Method};
@@ -117,6 +117,8 @@ async fn f4_read_only_methods_round_trip_against_a_live_serve() {
     let open = client
         .call::<SessionOpen>(SessionOpenParams {
             session_id: octos_core::SessionKey::new(&profile_id, "main"),
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(profile_id.clone()),
             cwd: None,
@@ -131,7 +133,7 @@ async fn f4_read_only_methods_round_trip_against_a_live_serve() {
 
     // ---- task/list (read-only) -------------------------------------------
     let listed = client
-        .call::<TaskList>(octos_core::ui_protocol::TaskListParams {
+        .call::<TaskList>(octos_ui_protocol::ui_protocol::TaskListParams {
             session_id: octos_core::SessionKey(session_id.clone()),
             topic: None,
         })
@@ -148,7 +150,7 @@ async fn f4_read_only_methods_round_trip_against_a_live_serve() {
 
     // ---- task/artifact/list (read-only) ----------------------------------
     match client
-        .call::<TaskArtifactList>(octos_core::ui_protocol::TaskArtifactListParams {
+        .call::<TaskArtifactList>(octos_ui_protocol::ui_protocol::TaskArtifactListParams {
             session_id: octos_core::SessionKey(session_id.clone()),
             task_id: task_id.parse().expect("task uuid"),
             profile_id: Some(profile_id.clone()),
@@ -165,7 +167,7 @@ async fn f4_read_only_methods_round_trip_against_a_live_serve() {
 
     // ---- task/artifact/read (read-only) ----------------------------------
     match client
-        .call::<TaskArtifactRead>(octos_core::ui_protocol::TaskArtifactReadParams {
+        .call::<TaskArtifactRead>(octos_ui_protocol::ui_protocol::TaskArtifactReadParams {
             session_id: octos_core::SessionKey(session_id.clone()),
             task_id: task_id.parse().expect("task uuid"),
             artifact_id: Some("art-1".into()),

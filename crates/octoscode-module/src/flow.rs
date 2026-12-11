@@ -33,8 +33,8 @@ use std::time::{Duration, Instant, SystemTime};
 use octos_app_transport::{
     LifecycleResult, OutboundCommand, ProfileId, SecretString, TransportConfig, TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{SessionOpenParams, TurnId};
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{SessionOpenParams, TurnId};
 use octoscode_client::{Client, ClientError, Registry};
 use octoscode_store::Store;
 use url::Url;
@@ -899,7 +899,7 @@ struct OpenAttempt {
     generation: u64,
     phase: OpenPhase,
     cwd: Option<String>,
-    sandbox: Option<octos_core::ui_protocol::SessionSandboxParams>,
+    sandbox: Option<octos_ui_protocol::ui_protocol::SessionSandboxParams>,
     /// A Mac's refused new chat: the server's reason
     /// ([`Conversation::start_refused`]), kept by a retry until an open of
     /// it is accepted.
@@ -1338,7 +1338,7 @@ impl Conversation {
     /// Begin an open under one generation; caller holds `open_apply` so an
     /// older reply cannot settle while the new candidate is being prepared.
     fn begin_open_attempt(&self, session: &str, cwd: Option<String>,
-                          sandbox: Option<octos_core::ui_protocol::SessionSandboxParams>) -> u64 {
+                          sandbox: Option<octos_ui_protocol::ui_protocol::SessionSandboxParams>) -> u64 {
         let generation = {
             let mut seq = self.open_seq.lock().unwrap();
             *seq += 1;
@@ -1358,7 +1358,7 @@ impl Conversation {
     }
 
     /// A not-yet-confirmed creation must keep its original sandbox on retry.
-    fn pending_open_sandbox(&self, session: &str) -> Option<octos_core::ui_protocol::SessionSandboxParams> {
+    fn pending_open_sandbox(&self, session: &str) -> Option<octos_ui_protocol::ui_protocol::SessionSandboxParams> {
         self.open_attempts.lock().unwrap().get(session)
             .filter(|open| open.phase != OpenPhase::Ready)
             .and_then(|open| open.sandbox.clone())
@@ -1405,7 +1405,7 @@ impl Conversation {
     }
 
     fn reject_tracked_open(&self, session: &str, generation: u64,
-                           error: &octos_core::ui_protocol::RpcError, timed_out: bool) -> FlowEvent {
+                           error: &octos_ui_protocol::ui_protocol::RpcError, timed_out: bool) -> FlowEvent {
         if self.current_open_attempt(session, generation).is_none() {
             return FlowEvent::Other("stale session/open error".to_owned());
         }
@@ -1443,7 +1443,7 @@ impl Conversation {
                 return;
             }
             let reason = crate::i18n::tr("The server did not confirm this chat in time.");
-            let error = octos_core::ui_protocol::RpcError {
+            let error = octos_ui_protocol::ui_protocol::RpcError {
                 code: -32000, message: reason.to_owned(), data: None,
             };
             me.reject_tracked_open(&session, generation, &error, true);
@@ -1734,7 +1734,7 @@ impl Conversation {
     /// names its Session when Core gives one (`data.session_id`), else it is
     /// the open this client sent last (one socket answers in order; a later
     /// open's own read clears a misattributed failure when it is asked).
-    fn on_open_error(&self, error: &octos_core::ui_protocol::RpcError, toast: bool, requested: Option<&str>) -> bool {
+    fn on_open_error(&self, error: &octos_ui_protocol::ui_protocol::RpcError, toast: bool, requested: Option<&str>) -> bool {
         let session = requested.map(str::to_owned).or_else(|| error
             .data
             .as_ref()
@@ -1811,7 +1811,7 @@ impl Conversation {
     /// (the parked interactions'), not the history's. "unknown session" for
     /// an EXISTING Session is retried once with its folder; anything else, or
     /// a second refusal, is shown.
-    fn on_hydrate_error(&self, error: &octos_core::ui_protocol::RpcError) {
+    fn on_hydrate_error(&self, error: &octos_ui_protocol::ui_protocol::RpcError) {
         let data = error.data.as_ref();
         let unknown = error.code == UNKNOWN_SESSION_CODE
             || data.and_then(|d| d.get("kind")).and_then(|k| k.as_str()) == Some("unknown_session");
@@ -2272,7 +2272,7 @@ impl Conversation {
         &self,
         id: &str,
         cwd: Option<String>,
-        sandbox: Option<octos_core::ui_protocol::SessionSandboxParams>,
+        sandbox: Option<octos_ui_protocol::ui_protocol::SessionSandboxParams>,
     ) -> Result<String, String> {
         // A12 — no Session change while the connection is down: the open would
         // be dropped at the link, yet the window would switch to a Session the
@@ -2314,6 +2314,10 @@ impl Conversation {
             );
             let params = SessionOpenParams {
                 session_id: session_id.clone(),
+                // Opened by its id, never by a server ref; the mode stays the
+                // server's default (Code), as before the fields existed.
+                session_ref: None,
+                work_mode: None,
                 topic: None,
                 profile_id: Some(self.profile()),
                 cwd,
@@ -2869,12 +2873,12 @@ impl Conversation {
     ///   drawn twice; nothing is deleted.
     ///
     /// Returns the entries added.
-    fn fold_history(&self, session: &str, h: &octos_core::ui_protocol::SessionHydrateResult) -> usize {
-        use octos_core::ui_protocol::PayloadV2;
+    fn fold_history(&self, session: &str, h: &octos_ui_protocol::ui_protocol::SessionHydrateResult) -> usize {
+        use octos_ui_protocol::ui_protocol::PayloadV2;
         let timeline = &self.store.domains.session.timeline;
         // The replayed tool records, once each, in delivery order.
         let mut seen_env: std::collections::HashSet<(String, u64)> = std::collections::HashSet::new();
-        let mut tool_envs: Vec<&octos_core::ui_protocol::EnvelopeV2> = h
+        let mut tool_envs: Vec<&octos_ui_protocol::ui_protocol::EnvelopeV2> = h
             .replayed_tool_envelopes
             .iter()
             .flatten()
@@ -2937,7 +2941,7 @@ impl Conversation {
         // every thread's terminal, even a compacted one's): a restored notice
         // goes before the next turn this transcript holds, where the web puts
         // a message-less terminal turn ("before the next turn").
-        let mut terminals: Vec<(u64, &octos_core::ui_protocol::EnvelopeV2)> = h
+        let mut terminals: Vec<(u64, &octos_ui_protocol::ui_protocol::EnvelopeV2)> = h
             .replayed_projection_envelopes
             .iter()
             .flatten()
@@ -2961,7 +2965,7 @@ impl Conversation {
         let mut discarded = false;
         for (k, (_, env)) in terminals.iter().enumerate() {
             let PayloadV2::TurnTerminal { outcome, error, .. } = &env.payload else { continue };
-            use octos_core::ui_protocol::TurnTerminalOutcome as O;
+            use octos_ui_protocol::ui_protocol::TurnTerminalOutcome as O;
             let holds = held.contains(env.turn_id.as_str());
             // A22 row 236 — a held turn's retained terminal is part of the
             // Session's terminal record, in stream order (the web's hydrated
@@ -3024,7 +3028,7 @@ impl Conversation {
         let mut drawn: std::collections::HashSet<String> = std::collections::HashSet::new();
         for env in tool_envs {
             match &env.payload {
-                PayloadV2::ToolStart { tool_call_id, name, arguments_preview } => {
+                PayloadV2::ToolStart { tool_call_id, name, arguments_preview, write_path: _ } => {
                     if !cards.insert(tool_call_id.clone()) {
                         continue; // already on screen (live, or an earlier hydrate)
                     }
@@ -3048,10 +3052,10 @@ impl Conversation {
                     if drawn.contains(tool_call_id) || known_calls.contains(tool_call_id) =>
                 {
                     let wire = match status {
-                        octos_core::ui_protocol::EnvelopeToolEndStatus::Complete => "complete",
-                        octos_core::ui_protocol::EnvelopeToolEndStatus::Error => "error",
-                        octos_core::ui_protocol::EnvelopeToolEndStatus::Skipped => "skipped",
-                        octos_core::ui_protocol::EnvelopeToolEndStatus::Aborted => "aborted",
+                        octos_ui_protocol::ui_protocol::EnvelopeToolEndStatus::Complete => "complete",
+                        octos_ui_protocol::ui_protocol::EnvelopeToolEndStatus::Error => "error",
+                        octos_ui_protocol::ui_protocol::EnvelopeToolEndStatus::Skipped => "skipped",
+                        octos_ui_protocol::ui_protocol::EnvelopeToolEndStatus::Aborted => "aborted",
                     };
                     self.store.domains.tool.call_ended(tool_call_id, wire, output_preview.as_deref(), *duration_ms);
                 }
@@ -3228,6 +3232,9 @@ impl Conversation {
         *self.pending_open_cwd.lock().unwrap() = cwd.clone();
         let params = SessionOpenParams {
             session_id: octos_core::SessionKey(session.clone()),
+            // Unset, as in the first open of the Session.
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(self.profile()),
             cwd,
@@ -3801,7 +3808,7 @@ impl Conversation {
                             return FlowEvent::Other("stale session/open reply".to_owned());
                         };
                         if r.opened.session_id.0 != *session_id {
-                            let error = octos_core::ui_protocol::RpcError::invalid_params(
+                            let error = octos_ui_protocol::ui_protocol::RpcError::invalid_params(
                                 "The server opened a different chat.".to_owned());
                             return self.reject_tracked_open(session_id, *generation, &error, false);
                         }
@@ -4170,7 +4177,7 @@ impl Conversation {
                     let g = q.pop_front();
                     (g, q.contains(&self.generation()))
                 };
-                match serde_json::from_value::<octos_core::ui_protocol::SessionHydrateResult>(
+                match serde_json::from_value::<octos_ui_protocol::ui_protocol::SessionHydrateResult>(
                     result.clone(),
                 ) {
                     Ok(h) => {
@@ -4401,7 +4408,7 @@ impl Conversation {
                 }
             }
             UiNotification::EnvelopeV2(frame) => {
-                use octos_core::ui_protocol::{PayloadV2, TurnTerminalOutcome};
+                use octos_ui_protocol::ui_protocol::{PayloadV2, TurnTerminalOutcome};
                 let turn_id = frame.envelope.turn_id.clone();
                 match &frame.envelope.payload {
                     PayloadV2::AssistantDelta { text, .. } => {
@@ -4418,7 +4425,7 @@ impl Conversation {
                     PayloadV2::ToolEnd { tool_call_id, status, .. } => {
                         let ok = matches!(
                             status,
-                            octos_core::ui_protocol::EnvelopeToolEndStatus::Complete
+                            octos_ui_protocol::ui_protocol::EnvelopeToolEndStatus::Complete
                         );
                         ui.note_tool_completed(tool_call_id, tool_call_id, ok, None);
                         FlowEvent::ToolCompleted { tool_call_id: tool_call_id.clone(), ok }
@@ -4586,7 +4593,7 @@ impl FlowUi {
 /// hands us typed notifications, so we serialize the decoded payload —
 /// exactly the shape a replay test needs.
 fn trace_params(evt: &TransportEvent) -> serde_json::Value {
-    fn with_cursor(mut v: serde_json::Value, cursor: &Option<octos_core::ui_protocol::UiCursor>) -> serde_json::Value {
+    fn with_cursor(mut v: serde_json::Value, cursor: &Option<octos_ui_protocol::ui_protocol::UiCursor>) -> serde_json::Value {
         if let (Some(c), serde_json::Value::Object(m)) = (cursor, &mut v) {
             m.insert(
                 "cursor".to_owned(),

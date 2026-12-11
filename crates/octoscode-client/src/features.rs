@@ -36,7 +36,7 @@
 //! Both paths are additive (the server accepts either); the query path is the
 //! web-identical one and is what the module uses.
 use octos_app_transport::Capabilities;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::methods;
 
 /// The 21 features the web client requests, **in the web's order**
 /// (`client.ts:106-128`).

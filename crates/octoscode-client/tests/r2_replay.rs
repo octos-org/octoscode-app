@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex};
 use octos_app_transport::{
     ws, Capabilities, OutboundCommand, ProfileId, SecretString, TransportConfig, TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{methods, RpcError};
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{methods, RpcError};
 use octoscode_client::domains;
 use octoscode_client::domains::profile::*;
 use octoscode_client::registry::Registry;
@@ -511,17 +511,17 @@ fn outbound_params_match_the_recorded_frames() {
     };
     eq(
         "permission/profile/list",
-        serde_json::to_value(octos_core::ui_protocol::PermissionProfileListParams {
+        serde_json::to_value(octos_ui_protocol::ui_protocol::PermissionProfileListParams {
             session_id: octos_core::SessionKey("dsflash:main".into()),
         })
         .unwrap(),
     );
     eq(
         "permission/profile/set",
-        serde_json::to_value(octos_core::ui_protocol::PermissionProfileSetParams {
+        serde_json::to_value(octos_ui_protocol::ui_protocol::PermissionProfileSetParams {
             session_id: octos_core::SessionKey("dsflash:main".into()),
-            update: octos_core::ui_protocol::PermissionProfileUpdate {
-                mode: Some(octos_core::ui_protocol::PermissionProfileMode::ReadOnly),
+            update: octos_ui_protocol::ui_protocol::PermissionProfileUpdate {
+                mode: Some(octos_ui_protocol::ui_protocol::PermissionProfileMode::ReadOnly),
                 ..Default::default()
             },
             runtime_mode: None,
@@ -614,7 +614,7 @@ async fn recorded_permission_profile_list_decodes() {
     let out = replay::<PermissionProfileList>(
         "permission/profile/list",
         result_body(&f, "permission/profile/list"),
-        octos_core::ui_protocol::PermissionProfileListParams {
+        octos_ui_protocol::ui_protocol::PermissionProfileListParams {
             session_id: octos_core::SessionKey("dsflash:main".into()),
         },
     )
@@ -630,10 +630,10 @@ async fn recorded_permission_profile_set_decodes() {
     let out = replay::<PermissionProfileSet>(
         "permission/profile/set",
         result_body(&f, "permission/profile/set"),
-        octos_core::ui_protocol::PermissionProfileSetParams {
+        octos_ui_protocol::ui_protocol::PermissionProfileSetParams {
             session_id: octos_core::SessionKey("dsflash:main".into()),
-            update: octos_core::ui_protocol::PermissionProfileUpdate {
-                mode: Some(octos_core::ui_protocol::PermissionProfileMode::ReadOnly),
+            update: octos_ui_protocol::ui_protocol::PermissionProfileUpdate {
+                mode: Some(octos_ui_protocol::ui_protocol::PermissionProfileMode::ReadOnly),
                 ..Default::default()
             },
             runtime_mode: None,
@@ -830,7 +830,7 @@ async fn recorded_results_land_in_the_store() {
     let perms = replay::<PermissionProfileList>(
         "permission/profile/list",
         result_body(&f, "permission/profile/list"),
-        octos_core::ui_protocol::PermissionProfileListParams {
+        octos_ui_protocol::ui_protocol::PermissionProfileListParams {
             session_id: octos_core::SessionKey("dsflash:main".into()),
         },
     )
@@ -845,21 +845,21 @@ async fn recorded_results_land_in_the_store() {
             .iter()
             .map(|p| octoscode_store::domains::profile::PermissionProfileSelection {
                 mode: match p.mode {
-                    octos_core::ui_protocol::PermissionProfileMode::ReadOnly => {
+                    octos_ui_protocol::ui_protocol::PermissionProfileMode::ReadOnly => {
                         octoscode_store::domains::profile::PermissionProfileMode::ReadOnly
                     }
-                    octos_core::ui_protocol::PermissionProfileMode::WorkspaceWrite => {
+                    octos_ui_protocol::ui_protocol::PermissionProfileMode::WorkspaceWrite => {
                         octoscode_store::domains::profile::PermissionProfileMode::WorkspaceWrite
                     }
-                    octos_core::ui_protocol::PermissionProfileMode::DangerFullAccess => {
+                    octos_ui_protocol::ui_protocol::PermissionProfileMode::DangerFullAccess => {
                         octoscode_store::domains::profile::PermissionProfileMode::DangerFullAccess
                     }
                 },
                 network: match p.network {
-                    octos_core::ui_protocol::PermissionNetworkPolicy::Allow => {
+                    octos_ui_protocol::ui_protocol::PermissionNetworkPolicy::Allow => {
                         octoscode_store::domains::profile::PermissionNetworkPolicy::Allow
                     }
-                    octos_core::ui_protocol::PermissionNetworkPolicy::Deny => {
+                    octos_ui_protocol::ui_protocol::PermissionNetworkPolicy::Deny => {
                         octoscode_store::domains::profile::PermissionNetworkPolicy::Deny
                     }
                 },

@@ -485,7 +485,7 @@ fn screen_owned_ids_fall_through_the_conversation_router() {
 /// is dropped, and the Context dialog's occupancy keeps the newest estimate.
 #[test]
 fn a_late_context_notification_never_regresses_the_occupancy() {
-    use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+    use octos_ui_protocol::ui_protocol::UiNotification;
     use octoscode_client::registry::Registry;
     let r23 = fixture("r23-conversation-a6ea8505.jsonl");
     let frames: Vec<&Frame> = r23

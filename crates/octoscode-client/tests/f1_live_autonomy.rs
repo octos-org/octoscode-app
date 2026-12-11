@@ -14,7 +14,7 @@
 use octos_app_transport::{
     ws, Capabilities, OutboundCommand, ProfileId, SecretString, TransportConfig,
 };
-use octos_core::ui_protocol::SessionOpenParams;
+use octos_ui_protocol::ui_protocol::SessionOpenParams;
 use octoscode_client::domains::autonomy as au;
 use octoscode_client::{Client, Method};
 use serde::Deserialize;
@@ -101,6 +101,8 @@ async fn autonomy_reads_round_trip_against_a_live_serve() {
                 "session/open",
                 serde_json::to_value(SessionOpenParams {
                     session_id: octos_core::SessionKey::new(&profile_id, "main"),
+                    session_ref: None,
+                    work_mode: None,
                     topic: None,
                     profile_id: Some(profile_id.clone()),
                     cwd: None,

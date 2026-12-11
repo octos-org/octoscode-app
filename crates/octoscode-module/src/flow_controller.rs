@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::TurnId;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::TurnId;
 use octoscode_client::ClientError;
 use octoscode_store::domains::composer::{Effects, Lifecycle, PromptTurn, StartOutcome, Submit};
 
@@ -725,7 +725,7 @@ impl Conversation {
     /// client's `turn/started`), a terminal settles the FIFO, returned
     /// steering goes back to the queue.
     pub(super) fn composer_observe(&self, n: &UiNotification) {
-        use octos_core::ui_protocol::{PayloadV2, TurnTerminalOutcome};
+        use octos_ui_protocol::ui_protocol::{PayloadV2, TurnTerminalOutcome};
         let active = self.session_id();
         let pick = |sid: &str| if sid.is_empty() { active.clone() } else { sid.to_owned() };
         let composer = &self.store.domains.composer;

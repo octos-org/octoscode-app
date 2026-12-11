@@ -25,8 +25,8 @@ use octos_app_transport::{
     ws, Capabilities, LifecycleResult, OutboundCommand, ProfileId, SecretString, TransportConfig,
     TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_client::trace::FrameTrace;
 use octoscode_store::Store;
 
@@ -606,7 +606,7 @@ fn r3_replay_real_notifications_into_the_store() {
 /// that is the whole point of the card.
 #[test]
 fn r3_real_results_decode_into_the_owned_types() {
-    use octos_core::ui_protocol as core;
+    use octos_ui_protocol::ui_protocol as core;
 
     // launch/resolve -> LaunchResolveResult -> store projection
     let launch: core::LaunchResolveResult =

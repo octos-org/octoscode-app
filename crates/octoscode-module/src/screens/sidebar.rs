@@ -1505,7 +1505,7 @@ pub const RENAME_FAILED: &str = "Couldn't rename that chat.";
 pub async fn rename_session(conv: &crate::flow::Conversation, id: &str, title: &str) -> Result<(), String> {
     let r = conv
         .client()
-        .call::<octoscode_client::domains::session::SessionTitleSet>(octos_core::ui_protocol::SessionTitleSetParams {
+        .call::<octoscode_client::domains::session::SessionTitleSet>(octos_ui_protocol::ui_protocol::SessionTitleSetParams {
             session_id: id.to_owned(),
             title: title.to_owned(),
         })

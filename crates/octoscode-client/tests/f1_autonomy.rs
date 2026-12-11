@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use octos_app_transport::OutboundCommand;
-use octos_core::ui_protocol::RpcError;
+use octos_ui_protocol::ui_protocol::RpcError;
 use octoscode_client::domains::autonomy as au;
 use octoscode_client::{Client, ClientError};
 use serde_json::{json, Value};

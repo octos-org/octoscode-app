@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use octos_core::ui_protocol::RpcError;
+use octos_ui_protocol::ui_protocol::RpcError;
 use tokio::sync::mpsc;
 
 use crate::proto::{

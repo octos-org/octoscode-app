@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::domains::config::{
     LaunchDecision, LaunchResolution, ReplayLoss, SnapshotList, WarningNotice, WorkspaceSnapshot,
 };
@@ -67,8 +67,8 @@ pub struct LaunchResolve;
 
 impl Method for LaunchResolve {
     const NAME: &'static str = methods::LAUNCH_RESOLVE;
-    type Params = octos_core::ui_protocol::LaunchResolveParams;
-    type Result = octos_core::ui_protocol::LaunchResolveResult;
+    type Params = octos_ui_protocol::ui_protocol::LaunchResolveParams;
+    type Result = octos_ui_protocol::ui_protocol::LaunchResolveResult;
 }
 
 /// Fold a `LaunchResolveResult` into the store's launch projection.
@@ -76,9 +76,9 @@ impl Method for LaunchResolve {
 /// A free function, not a `From` impl: both `From` and the target type live
 /// outside this crate, so an impl here would violate the orphan rule.
 pub fn launch_resolution_from(
-    r: octos_core::ui_protocol::LaunchResolveResult,
+    r: octos_ui_protocol::ui_protocol::LaunchResolveResult,
 ) -> LaunchResolution {
-    use octos_core::ui_protocol::LaunchDecisionKind as K;
+    use octos_ui_protocol::ui_protocol::LaunchDecisionKind as K;
     let decision = match r.decision {
         K::Resume => LaunchDecision::Resume,
         K::Activate => LaunchDecision::Activate,

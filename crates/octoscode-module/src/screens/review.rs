@@ -498,7 +498,7 @@ pub fn resolve(action: &str, _index: usize, ctx: &Ctx<'_>) -> Effect {
                     let typed = state().prompt.trim().to_owned();
                     Effect::StartReview {
                         session_id,
-                        turn_id: octos_core::ui_protocol::TurnId::new().0.to_string(),
+                        turn_id: octos_ui_protocol::ui_protocol::TurnId::new().0.to_string(),
                         prompt: (!typed.is_empty()).then_some(typed),
                     }
                 }

@@ -119,4 +119,18 @@ pub fn register_ignored(registry: &mut Registry) {
         "context/state_reported",
         "feature not negotiated (context.state.v1); no live gauge projection yet",
     );
+    // Newer octos kinds with no surface here yet: a cancelled question, a
+    // peer the server runs itself, and a workspace peer's delivered message.
+    registry.ignore(
+        "user_question/cancelled",
+        "no store projection yet; a pending question settles as before this event existed",
+    );
+    registry.ignore(
+        "peer/updated",
+        "no store projection yet; peers are opened from peer/staged as before this event existed",
+    );
+    registry.ignore(
+        "peer/team/message_received",
+        "feature not negotiated (peer.team_message_record.v1); no store projection yet",
+    );
 }

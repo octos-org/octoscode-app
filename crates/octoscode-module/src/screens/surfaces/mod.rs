@@ -343,8 +343,8 @@ pub fn claim_trajectory_refresh(store: &Store) -> bool {
 
 /// Feed a live notification to the open task detail (`observeNotification`,
 /// `use-supervision.ts:477-525`: `task/output/delta` for the session).
-pub fn observe(n: &octos_core::app_ui::AppUiBackendEvent, active_session: Option<&str>) {
-    if let octos_core::app_ui::AppUiBackendEvent::TaskOutputDelta(e) = n {
+pub fn observe(n: &octos_ui_protocol::ui_protocol::UiNotification, active_session: Option<&str>) {
+    if let octos_ui_protocol::ui_protocol::UiNotification::TaskOutputDelta(e) = n {
         if Some(e.session_id.0.as_str()) != active_session {
             return;
         }

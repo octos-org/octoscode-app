@@ -24,7 +24,7 @@ use octoscode_module::flow::{Conversation, FlowUi};
 use octoscode_module::screen;
 use octoscode_module::screens::{models, recents, sessions, workspace};
 use octos_app_transport::TransportEvent;
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_store::Session;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;

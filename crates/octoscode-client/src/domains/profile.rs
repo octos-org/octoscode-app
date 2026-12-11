@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::Store;
 
 use crate::method::Method;
@@ -44,8 +44,8 @@ pub struct PermissionProfileList;
 
 impl Method for PermissionProfileList {
     const NAME: &'static str = methods::PERMISSION_PROFILE_LIST;
-    type Params = octos_core::ui_protocol::PermissionProfileListParams;
-    type Result = octos_core::ui_protocol::PermissionProfileListResult;
+    type Params = octos_ui_protocol::ui_protocol::PermissionProfileListParams;
+    type Result = octos_ui_protocol::ui_protocol::PermissionProfileListResult;
 }
 
 /// `permission/profile/set` (`packages/client/src/client.ts:583`).
@@ -57,8 +57,8 @@ pub struct PermissionProfileSet;
 
 impl Method for PermissionProfileSet {
     const NAME: &'static str = methods::PERMISSION_PROFILE_SET;
-    type Params = octos_core::ui_protocol::PermissionProfileSetParams;
-    type Result = octos_core::ui_protocol::PermissionProfileSetResult;
+    type Params = octos_ui_protocol::ui_protocol::PermissionProfileSetParams;
+    type Result = octos_ui_protocol::ui_protocol::PermissionProfileSetResult;
 }
 
 // ------------------------------------------------------- onboarding/* (ext)
@@ -808,6 +808,6 @@ pub struct ProfileLocalCreate;
 
 impl Method for ProfileLocalCreate {
     const NAME: &'static str = methods::PROFILE_LOCAL_CREATE;
-    type Params = octos_core::ui_protocol::ProfileLocalCreateParams;
-    type Result = octos_core::ui_protocol::ProfileLocalCreateResult;
+    type Params = octos_ui_protocol::ui_protocol::ProfileLocalCreateParams;
+    type Result = octos_ui_protocol::ui_protocol::ProfileLocalCreateResult;
 }

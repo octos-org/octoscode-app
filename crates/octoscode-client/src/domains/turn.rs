@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{
     methods, AttachmentOwnerV2, EnvelopeToolEndStatus, EnvelopeV2Notification, InputItem, PayloadV2,
     TurnTerminalOutcome,
 };
@@ -140,8 +140,8 @@ pub struct TurnStateGet;
 
 impl Method for TurnStateGet {
     const NAME: &'static str = methods::TURN_STATE_GET;
-    type Params = octos_core::ui_protocol::TurnStateGetParams;
-    type Result = octos_core::ui_protocol::TurnStateGetResult;
+    type Params = octos_ui_protocol::ui_protocol::TurnStateGetParams;
+    type Result = octos_ui_protocol::ui_protocol::TurnStateGetResult;
 }
 
 /// `turn/steer` — steer the live turn's input buffer (AppUI extension).
@@ -209,8 +209,8 @@ pub struct ThreadGraphGet;
 
 impl Method for ThreadGraphGet {
     const NAME: &'static str = methods::THREAD_GRAPH_GET;
-    type Params = octos_core::ui_protocol::ThreadGraphGetParams;
-    type Result = octos_core::ui_protocol::ThreadGraphGetResult;
+    type Params = octos_ui_protocol::ui_protocol::ThreadGraphGetParams;
+    type Result = octos_ui_protocol::ui_protocol::ThreadGraphGetResult;
 }
 
 /// `turn/steer_dropped` — accepted-but-undrained steer inputs returned at
@@ -472,6 +472,9 @@ impl EnvelopeFold {
                 tool_call_id,
                 name,
                 arguments_preview,
+                // The redacted write/edit path has no consumer here; the
+                // tool row is drawn as it was before the field existed.
+                write_path: _,
             } => {
                 self.store.domains.tool.call_started(
                     tool_call_id,
@@ -764,7 +767,7 @@ pub fn register(reg: &mut Registry, store: Arc<Store>) {
 #[cfg(test)]
 mod plan_terminal_tests {
     use super::*;
-    use octos_core::ui_protocol::{
+    use octos_ui_protocol::ui_protocol::{
         PlanItemStatus, PlanUpdatedEvent, TurnCompletedEvent, TurnErrorEvent, UiPlanItem,
         UiPlanRecord,
     };
@@ -861,7 +864,7 @@ mod plan_terminal_tests {
 mod collision_tests {
     use super::turn_collision_from;
     use crate::ClientError;
-    use octos_core::ui_protocol::RpcError;
+    use octos_ui_protocol::ui_protocol::RpcError;
     use serde_json::json;
 
     const OTHER_TURN: &str = "3f1a9c52-4d1b-4c2e-8f6a-0b7d21e9c4aa";

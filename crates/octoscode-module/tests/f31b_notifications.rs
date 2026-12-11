@@ -33,10 +33,8 @@ use octoscode_module::bindings::{self, Ctx};
 use octoscode_module::flow::FlowUi;
 use octoscode_store::Store;
 
-/// `octos_core::app_ui::AppUiBackendEvent` — a TYPE ALIAS for
-/// `UiNotification` (`octos-core/src/app_ui.rs:31`), which is what the
-/// handlers match on.
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+/// `UiNotification`, which is what the handlers match on.
+use octos_ui_protocol::ui_protocol::UiNotification;
 
 const R3_SESSION: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

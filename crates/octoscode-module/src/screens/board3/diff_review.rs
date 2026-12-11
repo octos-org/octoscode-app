@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use octos_core::ui_protocol::{DiffPreviewFile, DiffPreviewGetResult, DiffPreviewLine, DiffPreviewLineKind};
+use octos_ui_protocol::ui_protocol::{DiffPreviewFile, DiffPreviewGetResult, DiffPreviewLine, DiffPreviewLineKind};
 use octoscode_store::Store;
 use serde_json::json;
 
@@ -211,7 +211,7 @@ pub async fn load(conv: &crate::flow::Conversation, generation: u64) -> Result<S
     let reply = conv.client().request(method, params).await;
     let outcome: Result<DiffPreviewGetResult, String> = match reply {
         Ok(v) => match serde_json::from_value::<DiffPreviewGetResult>(v.clone()) {
-            Ok(r) if r.preview.session_id.0 == session && (workspace || serde_json::from_value::<octos_core::ui_protocol::PreviewId>(json!(preview_id)).ok().as_ref() == Some(&r.preview.preview_id)) => Ok(r),
+            Ok(r) if r.preview.session_id.0 == session && (workspace || serde_json::from_value::<octos_ui_protocol::ui_protocol::PreviewId>(json!(preview_id)).ok().as_ref() == Some(&r.preview.preview_id)) => Ok(r),
             Ok(_) => Err(MISMATCH.to_owned()),
             Err(_) => Err("diff/preview/get returned a malformed preview".to_owned()),
         },

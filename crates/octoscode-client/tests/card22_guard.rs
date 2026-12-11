@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_client::domains;
 use octoscode_client::Registry;
 use octoscode_store::Store;
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// The core notification kind names (`UI_PROTOCOL_NOTIFICATION_METHODS`).
 fn core_kinds() -> &'static [&'static str] {
-    octos_core::ui_protocol::UI_PROTOCOL_NOTIFICATION_METHODS
+    octos_ui_protocol::ui_protocol::UI_PROTOCOL_NOTIFICATION_METHODS
 }
 
 /// A real, wired registry + its store.
@@ -27,8 +27,8 @@ fn wired() -> (Registry, Arc<Store>) {
     (reg, store)
 }
 
-fn decode(method: &str, params: Value) -> octos_core::app_ui::AppUiBackendEvent {
-    octos_core::app_ui::AppUiBackendEvent::from_method_and_params(method, params)
+fn decode(method: &str, params: Value) -> octos_ui_protocol::ui_protocol::UiNotification {
+    octos_ui_protocol::ui_protocol::UiNotification::from_method_and_params(method, params)
         .unwrap_or_else(|e| panic!("{method} must decode: {e:?}"))
 }
 
@@ -158,7 +158,7 @@ fn every_fixture_replays_with_zero_unhandled_kinds() {
             // guard covers notification *kinds*, and a result/error/state frame
             // is not one. (`from_method_and_params` is the exact decoder the
             // transport uses.)
-            let Ok(n) = octos_core::app_ui::AppUiBackendEvent::from_method_and_params(method, body)
+            let Ok(n) = octos_ui_protocol::ui_protocol::UiNotification::from_method_and_params(method, body)
             else {
                 continue;
             };

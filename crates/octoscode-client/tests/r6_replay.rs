@@ -21,8 +21,8 @@ use std::time::Duration;
 use octos_app_transport::{
     ws, Capabilities, OutboundCommand, ProfileId, SecretString, TransportConfig, TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::SessionOpenParams;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::SessionOpenParams;
 use serde::Deserialize;
 use url::Url;
 
@@ -138,6 +138,8 @@ async fn capture_r6_peer_media_traffic() {
     let opened = client
         .call::<SessionOpen>(SessionOpenParams {
             session_id: octos_core::SessionKey::new(&profile_id, "main"),
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(profile_id.clone()),
             cwd: None,

@@ -126,7 +126,7 @@ OCTOS_BASE_URL=http://127.0.0.1:50190 OCTOS_BEARER=<token> OCTOS_PROFILE_ID=<pro
 No server yet? octos is one Rust binary. On the same or another Mac, at the protocol revision this app pins:
 
 ```sh
-cargo install --git https://github.com/octos-org/octos --rev b0759a57719fd35b3a2da1c5d969bc67538ed516 --features api octos-cli
+cargo install --git https://github.com/octos-org/octos --rev e043308a13e7a222a423fa20e230460c776ed002 --features api octos-cli
 export OCTOS_AUTH_TOKEN=$(openssl rand -hex 24)      # keep it; the app asks for it
 octos serve --port 50190                              # --host 0.0.0.0 to accept other machines
 ```

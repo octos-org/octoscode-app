@@ -66,7 +66,7 @@ pub fn is_protocol_uuid(value: &Value) -> bool {
 
 /// The `PreviewId` string form octos-core prints (`PreviewId(pub Uuid)`,
 /// `ui_protocol.rs:666`).
-pub fn preview_id_string(id: &octos_core::ui_protocol::PreviewId) -> String {
+pub fn preview_id_string(id: &octos_ui_protocol::ui_protocol::PreviewId) -> String {
     id.0.hyphenated().to_string()
 }
 
