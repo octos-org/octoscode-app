@@ -293,7 +293,7 @@ pub async fn load(conv: &crate::flow::Conversation) -> Result<String, String> {
     let graph = if gate(&methods, &features, GRAPH_METHOD, Some(GRAPH_FEATURE)) {
         match conv
             .client()
-            .call::<ThreadGraphGet>(octos_core::ui_protocol::ThreadGraphGetParams { session_id: key.clone(), at: None })
+            .call::<ThreadGraphGet>(octos_ui_protocol::ui_protocol::ThreadGraphGetParams { session_id: key.clone(), at: None })
             .await
         {
             Ok(r) => serde_json::to_value(&r).ok().and_then(|v| project_graph(&v)),
@@ -309,7 +309,7 @@ pub async fn load(conv: &crate::flow::Conversation) -> Result<String, String> {
     let scopes = if gate(&methods, &features, SCOPES_METHOD, None) {
         match conv
             .client()
-            .call::<ApprovalScopesList>(octos_core::ui_protocol::ApprovalScopesListParams { session_id: key.clone() })
+            .call::<ApprovalScopesList>(octos_ui_protocol::ui_protocol::ApprovalScopesListParams { session_id: key.clone() })
             .await
         {
             Ok(r) => serde_json::to_value(&r).ok().and_then(|v| project_scopes(&v, &session)),
@@ -326,7 +326,7 @@ pub async fn load(conv: &crate::flow::Conversation) -> Result<String, String> {
             match uuid_turn_id(id) {
                 Some(turn_id) => match conv
                     .client()
-                    .call::<TurnStateGet>(octos_core::ui_protocol::TurnStateGetParams { session_id: key.clone(), turn_id })
+                    .call::<TurnStateGet>(octos_ui_protocol::ui_protocol::TurnStateGetParams { session_id: key.clone(), turn_id })
                     .await
                 {
                     Ok(r) => serde_json::to_value(&r).ok().and_then(|v| project_turn(&v)),

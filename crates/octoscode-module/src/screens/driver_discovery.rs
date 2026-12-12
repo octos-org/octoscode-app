@@ -584,7 +584,7 @@ mod tests {
     fn only_allowlisted_refusal_kinds_survive() {
         let mk = |kind: &str| octoscode_client::ClientError::Rpc {
             method: METHOD.into(),
-            error: octos_core::ui_protocol::RpcError { code: -32000, message: "raw server text".into(), data: Some(json!({"kind": kind})) },
+            error: octos_ui_protocol::ui_protocol::RpcError { code: -32000, message: "raw server text".into(), data: Some(json!({"kind": kind})) },
         };
         assert_eq!(typed_refusal(&mk("driver_scope_mismatch")), Some("driver_scope_mismatch"));
         assert_eq!(typed_refusal(&mk("driver_fence_stale")), None, "a control refusal is not a discovery refusal");

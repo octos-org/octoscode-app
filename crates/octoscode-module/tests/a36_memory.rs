@@ -653,7 +653,7 @@ fn add_note_needs_a_confirmed_profile_and_the_ingest_method() {
 
 #[test]
 fn refusals_are_classified_from_the_server_code_and_kind() {
-    use octos_core::ui_protocol::RpcError;
+    use octos_ui_protocol::ui_protocol::RpcError;
     use octoscode_client::ClientError;
     let rpc = |code: i64, kind: Option<&str>| ClientError::Rpc {
         method: "memory/search".into(),

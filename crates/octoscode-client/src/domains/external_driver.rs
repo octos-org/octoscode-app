@@ -1378,7 +1378,7 @@ mod tests {
     fn a_refusal_surfaces_only_an_allowlisted_kind() {
         let e = ClientError::Rpc {
             method: PEER_DISPATCH.into(),
-            error: octos_core::ui_protocol::RpcError {
+            error: octos_ui_protocol::ui_protocol::RpcError {
                 code: -32602,
                 message: "driver operation refused: peer/dispatch".into(),
                 data: Some(json!({"kind": "driver_model_unavailable"})),
@@ -1387,7 +1387,7 @@ mod tests {
         assert_eq!(typed_refusal(&e).as_deref(), Some("driver_model_unavailable"));
         let odd = ClientError::Rpc {
             method: PEER_DISPATCH.into(),
-            error: octos_core::ui_protocol::RpcError {
+            error: octos_ui_protocol::ui_protocol::RpcError {
                 code: -32602,
                 message: "secret path /x".into(),
                 data: Some(json!({"kind": "not_allowlisted"})),

@@ -14,7 +14,7 @@
 //! `deleted: true` tombstone, `session/goal/*` with a monotonic `generation`).
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_client::Registry;
 use octoscode_store::Store;
 use serde_json::Value;

@@ -615,7 +615,7 @@ async fn images_upload_explicitly_then_ride_the_next_prompt() {
 
 #[tokio::test]
 async fn warnings_and_delivered_files_become_their_own_transcript_rows() {
-    use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+    use octos_ui_protocol::ui_protocol::UiNotification;
     use octoscode_client::domains;
     use octoscode_client::registry::Registry;
     let _g = lock();

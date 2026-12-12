@@ -21,7 +21,7 @@ use std::time::Duration;
 use octos_app_transport::{
     ws, Capabilities, OutboundCommand, ProfileId, SecretString, TransportConfig,
 };
-use octos_core::ui_protocol::SessionOpenParams;
+use octos_ui_protocol::ui_protocol::SessionOpenParams;
 use octoscode_client::{Client, Method};
 use serde::Deserialize;
 use url::Url;
@@ -98,6 +98,8 @@ async fn f3_read_only_methods_round_trip_against_a_live_serve() {
     let open = client
         .call::<SessionOpen>(SessionOpenParams {
             session_id: octos_core::SessionKey::with_profile(&profile_id, "api", "main"),
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(profile_id.clone()),
             cwd: None,
@@ -113,7 +115,7 @@ async fn f3_read_only_methods_round_trip_against_a_live_serve() {
     // 3. launch/resolve — the pre-session probe, read-only.
     let launch = client
         .call::<octoscode_client::domains::config::LaunchResolve>(
-            octos_core::ui_protocol::LaunchResolveParams {
+            octos_ui_protocol::ui_protocol::LaunchResolveParams {
                 cwd: std::env::temp_dir().to_string_lossy().into_owned(),
                 profile_id: Some(profile_id.clone()),
             },
@@ -144,8 +146,12 @@ async fn f3_read_only_methods_round_trip_against_a_live_serve() {
     // 5. session/files.list — read-only.
     let files = client
         .call::<octoscode_client::domains::session::SessionFilesList>(
-            octos_core::ui_protocol::SessionFilesListParams {
+            octos_ui_protocol::ui_protocol::SessionFilesListParams {
                 session_id: session_id.clone(),
+                prefix: None,
+                depth: None,
+                limit: None,
+                cursor: None,
             },
         )
         .await

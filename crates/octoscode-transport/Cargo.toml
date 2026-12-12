@@ -21,6 +21,7 @@ url = "2"
 reqwest = { workspace = true }
 log = { workspace = true }
 octos-core = { workspace = true }
+octos-ui-protocol = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

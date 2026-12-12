@@ -29,15 +29,11 @@ pub fn install_android_logger() {}
 
 use std::collections::BTreeMap;
 
-use octos_core::app_ui::{
-    AppUiBackendEvent as UiNotification, AppUiGetDiffPreview as DiffPreviewGetParams,
-    AppUiInterruptTurn as TurnInterruptParams, AppUiOpenSession as SessionOpenParams,
-    AppUiReadTaskOutput as TaskOutputReadParams, AppUiRespondApproval as ApprovalRespondParams,
-    AppUiSubmitPrompt as TurnStartParams,
-};
-use octos_core::ui_protocol::{
-    ApprovalRespondResult, DiffPreviewGetResult, RpcError, SessionOpenResult,
-    TaskOutputReadResult, TurnInterruptResult, TurnStartResult, UiCursor,
+use octos_ui_protocol::ui_protocol::{
+    ApprovalRespondParams, ApprovalRespondResult, DiffPreviewGetParams, DiffPreviewGetResult,
+    RpcError, SessionOpenParams, SessionOpenResult, TaskOutputReadParams, TaskOutputReadResult,
+    TurnInterruptParams, TurnInterruptResult, TurnStartParams, TurnStartResult, UiCursor,
+    UiNotification,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;

@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_store::Store;
 
 /// One domain's handler for one notification method.

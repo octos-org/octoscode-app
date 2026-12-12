@@ -12,8 +12,8 @@
 //! via `store.note_seen`, so a diagnostic tile (or a test) can see it.
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::domains::media::MediaItem;
 use octoscode_store::Store;
 

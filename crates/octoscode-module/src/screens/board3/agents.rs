@@ -447,7 +447,7 @@ pub async fn read_output(conv: &crate::flow::Conversation, agent_id: String, mor
     }
 }
 
-fn row_of(a: &octos_core::ui_protocol::UiAgentArtifact) -> AgentArtifactRow {
+fn row_of(a: &octos_ui_protocol::ui_protocol::UiAgentArtifact) -> AgentArtifactRow {
     AgentArtifactRow {
         id: a.id.clone(),
         title: a.title.clone(),

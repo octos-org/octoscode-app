@@ -6,14 +6,14 @@
 //! proved without a socket. The live socket path is `tests/live_f4.rs`.
 use std::sync::{Arc, Mutex};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{methods, RpcError};
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{methods, RpcError};
 use octos_app_transport::OutboundCommand;
 use octoscode_store::Store;
 use tokio::sync::mpsc;
 
 use octoscode_client::domains;
-use octos_core::ui_protocol::{
+use octos_ui_protocol::ui_protocol::{
     TaskArtifactListParams, TaskArtifactReadParams, TaskCancelParams, TaskListParams,
 };
 use octoscode_client::domains::task::{TaskArtifactList, TaskArtifactRead, TaskCancel, TaskList};
@@ -108,7 +108,7 @@ async fn task_cancel_sends_task_and_session() {
         profile_id: None,
     };
     let out = client.call::<TaskCancel>(params).await.expect("round trip");
-    assert_eq!(out.status, octos_core::ui_protocol::TaskRuntimeState::Cancelled);
+    assert_eq!(out.status, octos_ui_protocol::ui_protocol::TaskRuntimeState::Cancelled);
 }
 
 #[tokio::test]

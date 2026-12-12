@@ -273,7 +273,7 @@ pub async fn delete_session(conv: &crate::flow::Conversation, id: &str) -> Resul
     }
     let r = conv
         .client()
-        .call::<octoscode_client::domains::session::SessionDelete>(octos_core::ui_protocol::SessionDeleteParams {
+        .call::<octoscode_client::domains::session::SessionDelete>(octos_ui_protocol::ui_protocol::SessionDeleteParams {
             session_id: id.to_owned(),
         })
         .await;

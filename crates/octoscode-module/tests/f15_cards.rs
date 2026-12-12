@@ -11,7 +11,7 @@
 //!    `Worked for` row, and the opened session listed.
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_client::domains;
 use octoscode_client::registry::Registry;
 use octoscode_module::bindings;

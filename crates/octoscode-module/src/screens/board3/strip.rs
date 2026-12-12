@@ -294,7 +294,7 @@ pub async fn load_status(conv: &crate::flow::Conversation) -> Result<String, Str
         use octoscode_client::domains::profile::PermissionProfileList;
         if let Ok(r) = conv
             .client()
-            .call::<PermissionProfileList>(octos_core::ui_protocol::PermissionProfileListParams {
+            .call::<PermissionProfileList>(octos_ui_protocol::ui_protocol::PermissionProfileListParams {
                 session_id: octos_core::SessionKey(session.clone()),
             })
             .await
@@ -302,7 +302,7 @@ pub async fn load_status(conv: &crate::flow::Conversation) -> Result<String, Str
             if r.session_id.0 == session && conv.resource_identity() == scope
                 && super::host::state().strip.status_generation == generation {
                 use octoscode_store::domains::profile::PermissionProfileSelection as Sel;
-                let sel = |s: &octos_core::ui_protocol::PermissionProfileSelection| {
+                let sel = |s: &octos_ui_protocol::ui_protocol::PermissionProfileSelection| {
                     serde_json::to_value(s).ok().and_then(|v| serde_json::from_value::<Sel>(v).ok())
                 };
                 if let Some(cur) = sel(&r.current) {

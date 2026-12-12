@@ -7,8 +7,8 @@
 //! `tests/live_serve.rs` (`#[ignore]`).
 use std::sync::{Arc, Mutex};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::{methods, QuestionId, RpcError, TurnId};
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::{methods, QuestionId, RpcError, TurnId};
 use octos_core::SessionKey;
 use octos_app_transport::OutboundCommand;
 use octoscode_store::Store;
@@ -72,7 +72,7 @@ async fn turn_state_get_round_trips_with_the_web_params() {
     });
     let client = Client::new(tx);
     let wire_turn = turn.0;
-    let params = octos_core::ui_protocol::TurnStateGetParams {
+    let params = octos_ui_protocol::ui_protocol::TurnStateGetParams {
         session_id: SessionKey::new("octoscode", "main"),
         turn_id: turn,
     };
@@ -88,7 +88,7 @@ async fn turn_state_get_surfaces_an_rpc_error_with_the_method_name() {
         Err(RpcError { code: -32602, message: "unknown turn".into(), data: None })
     });
     let client = Client::new(tx);
-    let params = octos_core::ui_protocol::TurnStateGetParams {
+    let params = octos_ui_protocol::ui_protocol::TurnStateGetParams {
         session_id: SessionKey::new("octoscode", "main"),
         turn_id: TurnId::new(),
     };
@@ -118,7 +118,7 @@ async fn turn_steer_sends_the_web_input_shape_and_reads_the_receipt() {
     let params = octoscode_client::domains::turn::TurnSteerParams {
         session_id: SESSION.to_string(),
         expected_turn_id: Some(expected),
-        input: vec![octos_core::ui_protocol::InputItem::Text { text: "steer me".into() }],
+        input: vec![octos_ui_protocol::ui_protocol::InputItem::Text { text: "steer me".into() }],
     };
     let out = client.call::<TurnSteer>(params).await.expect("round trip");
     assert!(out.steered);
@@ -138,7 +138,7 @@ async fn turn_steer_decodes_a_refused_steer_receipt() {
     let params = octoscode_client::domains::turn::TurnSteerParams {
         session_id: SESSION.to_string(),
         expected_turn_id: Some(TURN.to_string()),
-        input: vec![octos_core::ui_protocol::InputItem::Text { text: "x".into() }],
+        input: vec![octos_ui_protocol::ui_protocol::InputItem::Text { text: "x".into() }],
     };
     let out = client.call::<TurnSteer>(params).await.expect("round trip");
     assert!(!out.steered, "a mismatched steer reports steered:false, not an error");
@@ -164,7 +164,7 @@ async fn thread_graph_get_round_trips_with_the_web_params() {
         }))
     });
     let client = Client::new(tx);
-    let params = octos_core::ui_protocol::ThreadGraphGetParams {
+    let params = octos_ui_protocol::ui_protocol::ThreadGraphGetParams {
         session_id: SessionKey::new("octoscode", "main"),
         at: None,
     };
@@ -191,7 +191,7 @@ async fn approval_scopes_list_round_trips_with_the_web_params() {
         }))
     });
     let client = Client::new(tx);
-    let params = octos_core::ui_protocol::ApprovalScopesListParams {
+    let params = octos_ui_protocol::ui_protocol::ApprovalScopesListParams {
         session_id: SessionKey::new("octoscode", "main"),
     };
     let out = client.call::<ApprovalScopesList>(params).await.expect("round trip");
@@ -222,10 +222,10 @@ async fn user_question_respond_round_trips_with_the_web_params() {
     // the `uuid` crate (not a dev-dependency of this crate).
     let question_id: QuestionId = serde_json::from_value(serde_json::json!(QUESTION))
         .expect("a uuid string decodes to a QuestionId");
-    let params = octos_core::ui_protocol::UserQuestionRespondParams {
+    let params = octos_ui_protocol::ui_protocol::UserQuestionRespondParams {
         session_id: SessionKey::new("octoscode", "main"),
         question_id,
-        answers: vec![octos_core::ui_protocol::UserQuestionAnswer {
+        answers: vec![octos_ui_protocol::ui_protocol::UserQuestionAnswer {
             selected_labels: vec!["Yes".into()],
             free_text: Some("sure".into()),
         }],

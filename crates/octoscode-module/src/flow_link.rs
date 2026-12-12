@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use octos_app_transport::host::{self, HostPort};
 use octos_app_transport::{ws, ConnectionState, OutboundCommand, TransportConfig, TransportEvent};
-use octos_core::ui_protocol::RpcError;
+use octos_ui_protocol::ui_protocol::RpcError;
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// The code of a request the link refused while disconnected (JSON-RPC's

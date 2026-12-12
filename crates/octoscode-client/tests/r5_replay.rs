@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use octos_app_transport::{
     ws, Capabilities, ProfileId, SecretString, TransportConfig, TransportEvent,
 };
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_client::domains;
 use octoscode_client::trace::{wire_params, FrameTrace};
 use octoscode_client::{Client, Registry};

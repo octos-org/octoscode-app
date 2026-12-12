@@ -608,7 +608,7 @@ pub async fn load(conv: &crate::flow::Conversation) -> Result<String, String> {
         use octoscode_client::domains::profile::PermissionProfileList;
         match conv
             .client()
-            .call::<PermissionProfileList>(octos_core::ui_protocol::PermissionProfileListParams {
+            .call::<PermissionProfileList>(octos_ui_protocol::ui_protocol::PermissionProfileListParams {
                 session_id: octos_core::SessionKey(session.clone()),
             })
             .await

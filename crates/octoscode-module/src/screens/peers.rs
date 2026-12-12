@@ -24,7 +24,7 @@
 //!   budgets).
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 use octoscode_store::domains::peer::{
     Activity, ApprovalDetail, Origin, Outcome, PeerRow, PeerSessionEvent, QuestionDetail, RequestDetail,
     RequestKind,
@@ -74,7 +74,7 @@ fn s(v: &str) -> Option<String> {
 /// (`peerSessionEventFor`, `session-peer-coordinator.ts:139-240`). `None` for
 /// a frame that carries no roster fact.
 pub fn session_event(n: &UiNotification) -> Option<(String, PeerSessionEvent)> {
-    use octos_core::ui_protocol::{PayloadV2, TurnTerminalOutcome};
+    use octos_ui_protocol::ui_protocol::{PayloadV2, TurnTerminalOutcome};
     Some(match n {
         UiNotification::TurnStarted(e) => (
             e.session_id.0.clone(),
@@ -271,7 +271,7 @@ pub fn observe_staged(
     store: &Store,
     master_session: &str,
     profile_id: &str,
-    e: &octos_core::ui_protocol::PeerStagedEvent,
+    e: &octos_ui_protocol::ui_protocol::PeerStagedEvent,
 ) -> Option<OpenRequest> {
     if e.session_id.0 != master_session || e.profile_id != profile_id {
         return None;
@@ -323,7 +323,7 @@ pub fn observe_closed(
     store: &Store,
     master_session: &str,
     profile_id: &str,
-    e: &octos_core::ui_protocol::PeerClosedEvent,
+    e: &octos_ui_protocol::ui_protocol::PeerClosedEvent,
 ) -> bool {
     if e.session_id.0 != master_session || e.profile_id != profile_id || e.topic != format!("peer-{}", e.slug) {
         return false;

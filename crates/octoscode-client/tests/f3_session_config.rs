@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use octos_app_transport::OutboundCommand;
-use octos_core::ui_protocol::RpcError;
+use octos_ui_protocol::ui_protocol::RpcError;
 use octoscode_store::Store;
 use tokio::sync::mpsc;
 
@@ -56,7 +56,7 @@ async fn session_btw_sends_session_id_and_question() {
     });
     let client = Client::new(tx);
     let out = client
-        .call::<session::SessionBtw>(octos_core::ui_protocol::SessionBtwParams {
+        .call::<session::SessionBtw>(octos_ui_protocol::ui_protocol::SessionBtwParams {
             session_id: octos_core::SessionKey("c:c1".into()),
             topic: None,
             question: "what are you doing?".into(),
@@ -83,7 +83,7 @@ async fn session_delete_sends_session_id_and_decodes_empty_result() {
     });
     let client = Client::new(tx);
     client
-        .call::<session::SessionDelete>(octos_core::ui_protocol::SessionDeleteParams {
+        .call::<session::SessionDelete>(octos_ui_protocol::ui_protocol::SessionDeleteParams {
             session_id: "c:c1".into(),
         })
         .await
@@ -100,8 +100,12 @@ async fn session_files_list_sends_session_id() {
     });
     let client = Client::new(tx);
     let out = client
-        .call::<session::SessionFilesList>(octos_core::ui_protocol::SessionFilesListParams {
+        .call::<session::SessionFilesList>(octos_ui_protocol::ui_protocol::SessionFilesListParams {
             session_id: "c:c1".into(),
+            prefix: None,
+            depth: None,
+            limit: None,
+            cursor: None,
         })
         .await
         .expect("round trip");
@@ -120,7 +124,7 @@ async fn session_fork_sends_chat_id_and_optional_copy_count() {
     });
     let client = Client::new(tx);
     let out = client
-        .call::<session::SessionFork>(octos_core::ui_protocol::SessionForkParams {
+        .call::<session::SessionFork>(octos_ui_protocol::ui_protocol::SessionForkParams {
             session_id: octos_core::SessionKey("c:c1".into()),
             new_chat_id: "child".into(),
             copy_messages: Some(4),
@@ -146,7 +150,7 @@ async fn session_fork_omits_copy_messages_when_absent() {
     });
     let client = Client::new(tx);
     client
-        .call::<session::SessionFork>(octos_core::ui_protocol::SessionForkParams {
+        .call::<session::SessionFork>(octos_ui_protocol::ui_protocol::SessionForkParams {
             session_id: octos_core::SessionKey("c:c1".into()),
             new_chat_id: "child".into(),
             copy_messages: None,
@@ -167,7 +171,7 @@ async fn session_rollback_sends_num_turns() {
     });
     let client = Client::new(tx);
     let out = client
-        .call::<session::SessionRollback>(octos_core::ui_protocol::SessionRollbackParams {
+        .call::<session::SessionRollback>(octos_ui_protocol::ui_protocol::SessionRollbackParams {
             session_id: octos_core::SessionKey("c:c1".into()),
             num_turns: 2,
         })
@@ -257,13 +261,13 @@ async fn launch_resolve_sends_cwd_and_optional_profile() {
     });
     let client = Client::new(tx);
     let out = client
-        .call::<config::LaunchResolve>(octos_core::ui_protocol::LaunchResolveParams {
+        .call::<config::LaunchResolve>(octos_ui_protocol::ui_protocol::LaunchResolveParams {
             cwd: "/tmp/proj".into(),
             profile_id: None,
         })
         .await
         .expect("round trip");
-    use octos_core::ui_protocol::LaunchDecisionKind;
+    use octos_ui_protocol::ui_protocol::LaunchDecisionKind;
     assert_eq!(out.decision, LaunchDecisionKind::CrossProfile);
     assert_eq!(out.resolved_profile.as_deref(), Some("coding"));
     let (m, p) = one(&log);
@@ -364,12 +368,12 @@ fn register_all_wires_the_f3_handlers() {
     let mut reg = octoscode_client::Registry::new();
     octoscode_client::domains::register_all(&mut reg, store);
     for m in [
-        octos_core::ui_protocol::methods::SESSION_EVENT,
-        octos_core::ui_protocol::methods::SESSION_ORCHESTRATION,
-        octos_core::ui_protocol::methods::SESSION_GOAL_UPDATED,
-        octos_core::ui_protocol::methods::SESSION_GOAL_CLEARED,
-        octos_core::ui_protocol::methods::REPLAY_LOSSY,
-        octos_core::ui_protocol::methods::WARNING,
+        octos_ui_protocol::ui_protocol::methods::SESSION_EVENT,
+        octos_ui_protocol::ui_protocol::methods::SESSION_ORCHESTRATION,
+        octos_ui_protocol::ui_protocol::methods::SESSION_GOAL_UPDATED,
+        octos_ui_protocol::ui_protocol::methods::SESSION_GOAL_CLEARED,
+        octos_ui_protocol::ui_protocol::methods::REPLAY_LOSSY,
+        octos_ui_protocol::ui_protocol::methods::WARNING,
     ] {
         assert!(reg.handles(m), "expected a handler for {m}");
     }
@@ -382,8 +386,8 @@ fn register_all_wires_the_f3_handlers() {
 // → registry dispatch → store state.
 
 /// Decode a notification from its wire JSON, exactly as the transport does.
-fn notification(method: &str, params: serde_json::Value) -> octos_core::app_ui::AppUiBackendEvent {
-    use octos_core::app_ui::AppUiBackendEvent as N;
+fn notification(method: &str, params: serde_json::Value) -> octos_ui_protocol::ui_protocol::UiNotification {
+    use octos_ui_protocol::ui_protocol::UiNotification as N;
     N::from_method_and_params(method, params).expect("the fixture decodes")
 }
 

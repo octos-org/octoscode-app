@@ -27,7 +27,7 @@ use std::time::Duration;
 use octos_app_transport::{
     ws, Capabilities, ProfileId, SecretString, TransportConfig,
 };
-use octos_core::ui_protocol::SessionOpenParams;
+use octos_ui_protocol::ui_protocol::SessionOpenParams;
 use octoscode_client::domains::profile::{
     LlmCatalog, LlmCatalogParams, PermissionProfileList, ProfileLlmList, ProfileLlmListParams,
     SkillsList, SkillsListParams, SubProvidersList, SubProvidersListParams, WorkspaceList,
@@ -98,6 +98,8 @@ async fn f2_read_only_methods_round_trip_against_a_live_serve() {
     let open = client
         .call::<SessionOpen>(SessionOpenParams {
             session_id: octos_core::SessionKey::new(&profile_id, "main"),
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(profile_id.clone()),
             cwd: None,
@@ -113,7 +115,7 @@ async fn f2_read_only_methods_round_trip_against_a_live_serve() {
     // 1. permission/profile/list (core, typed from octos-core).
     let perms = client
         .call::<PermissionProfileList>(
-            octos_core::ui_protocol::PermissionProfileListParams {
+            octos_ui_protocol::ui_protocol::PermissionProfileListParams {
                 session_id: octos_core::SessionKey(session_id.clone()),
             },
         )

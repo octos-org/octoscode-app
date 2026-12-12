@@ -29,7 +29,7 @@ pub mod trace;
 pub use method::Method;
 pub use registry::{NotificationHandler, Registry};
 
-use octos_core::ui_protocol::RpcError;
+use octos_ui_protocol::ui_protocol::RpcError;
 use octos_app_transport::OutboundCommand;
 use serde::Serialize;
 use serde_json::Value;

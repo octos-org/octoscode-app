@@ -9,7 +9,7 @@
 use tokio::sync::mpsc;
 
 use octos_app_transport::OutboundCommand;
-use octos_core::ui_protocol::{methods, RpcError};
+use octos_ui_protocol::ui_protocol::{methods, RpcError};
 use octoscode_client::{Client, ClientError};
 
 // ------------------------------------------------------------ fake transport
@@ -95,7 +95,7 @@ async fn permission_profile_list_round_trips() {
     let client = Client::new(tx);
     let out = client
         .call::<PermissionProfileList>(
-            octos_core::ui_protocol::PermissionProfileListParams {
+            octos_ui_protocol::ui_protocol::PermissionProfileListParams {
                 session_id: octos_core::SessionKey("octoscode:main".into()),
             },
         )
@@ -112,7 +112,7 @@ async fn permission_profile_list_surfaces_rpc_error() {
     let client = Client::new(fake_transport(rejecting(methods::PERMISSION_PROFILE_LIST)));
     assert_rpc_error::<PermissionProfileList>(
         &client,
-        octos_core::ui_protocol::PermissionProfileListParams {
+        octos_ui_protocol::ui_protocol::PermissionProfileListParams {
             session_id: octos_core::SessionKey("octoscode:main".into()),
         },
     )
@@ -124,7 +124,7 @@ async fn permission_profile_list_surfaces_rpc_error() {
 #[tokio::test]
 async fn permission_profile_set_round_trips() {
     use octoscode_client::domains::profile::PermissionProfileSet;
-    use octos_core::ui_protocol::{
+    use octos_ui_protocol::ui_protocol::{
         PermissionProfileMode, PermissionProfileSetParams, PermissionProfileUpdate,
     };
     let tx = fake_transport(answering(
@@ -159,7 +159,7 @@ async fn permission_profile_set_round_trips() {
 #[tokio::test]
 async fn permission_profile_set_surfaces_rpc_error() {
     use octoscode_client::domains::profile::PermissionProfileSet;
-    use octos_core::ui_protocol::{PermissionProfileSetParams, PermissionProfileUpdate};
+    use octos_ui_protocol::ui_protocol::{PermissionProfileSetParams, PermissionProfileUpdate};
     let client = Client::new(fake_transport(rejecting(methods::PERMISSION_PROFILE_SET)));
     assert_rpc_error::<PermissionProfileSet>(
         &client,

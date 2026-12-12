@@ -557,7 +557,7 @@ pub async fn run_onboarding(
         LlmCatalog, LlmCatalogParams, LlmProvisionParams, LlmTest, LlmUpsert,
         ProfileLocalCreate,
     };
-    use octos_core::ui_protocol::ProfileLocalCreateParams;
+    use octos_ui_protocol::ui_protocol::ProfileLocalCreateParams;
 
     // 1. the catalog (the panel's `prepare`), unless the caller already has it.
     let catalog = match catalog {

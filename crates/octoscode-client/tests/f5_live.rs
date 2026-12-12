@@ -14,7 +14,7 @@
 //! `session/open`. **No model turns.** Mutating methods (`turn/steer`,
 //! `user_question/respond`, `review/start`) are NOT called live.
 use octos_app_transport::{ws, Capabilities, ProfileId, SecretString, TransportConfig};
-use octos_core::ui_protocol::{ApprovalScopesListParams, ThreadGraphGetParams, TurnId, TurnStateGetParams};
+use octos_ui_protocol::ui_protocol::{ApprovalScopesListParams, ThreadGraphGetParams, TurnId, TurnStateGetParams};
 use octos_core::SessionKey;
 use octoscode_client::domains::approval::ApprovalScopesList;
 use octoscode_client::domains::turn::{ThreadGraphGet, TurnStateGet};
@@ -57,7 +57,7 @@ struct Opened {
 }
 impl Method for SessionOpen {
     const NAME: &'static str = "session/open";
-    type Params = octos_core::ui_protocol::SessionOpenParams;
+    type Params = octos_ui_protocol::ui_protocol::SessionOpenParams;
     type Result = SessionOpenResult;
 }
 
@@ -118,8 +118,10 @@ async fn f5_readonly_methods_round_trip_against_a_live_serve() {
 
     // Precondition 2: session/open.
     let open = client
-        .call::<SessionOpen>(octos_core::ui_protocol::SessionOpenParams {
+        .call::<SessionOpen>(octos_ui_protocol::ui_protocol::SessionOpenParams {
             session_id: SessionKey::new(&profile_id, "main"),
+            session_ref: None,
+            work_mode: None,
             topic: None,
             profile_id: Some(profile_id.clone()),
             cwd: None,

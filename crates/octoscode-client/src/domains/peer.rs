@@ -17,8 +17,8 @@
 //!   `session_id`, `profile_id`, and `slugs` only when the caller filtered.
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::Store;
 use serde::{Deserialize, Serialize};
 
@@ -168,7 +168,7 @@ impl NotificationHandler for PeerStagedHandler {
 /// `session_id` is the ORIGINATING session (the routing key); `topic`
 /// (`peer-<slug>`) is the staged peer's own session topic carried as a payload
 /// field — see `PeerStagedEvent` docs (`ui_protocol.rs:6470-6499`).
-fn peer_row_from_staged(event: &octos_core::ui_protocol::PeerStagedEvent) -> octoscode_store::domains::peer::Peer {
+fn peer_row_from_staged(event: &octos_ui_protocol::ui_protocol::PeerStagedEvent) -> octoscode_store::domains::peer::Peer {
     octoscode_store::domains::peer::Peer {
         name: event.slug.clone(),
         closed: false,

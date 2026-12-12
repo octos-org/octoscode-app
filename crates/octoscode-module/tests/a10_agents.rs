@@ -200,7 +200,7 @@ async fn the_roster_loads_the_recorded_agent_list_without_a_profile_scope() {
 /// The recorded `agent/updated` (c24b line 142: the agent while running).
 fn recorded_running_agent() -> octoscode_store::domains::autonomy::AgentRecord {
     let body = recorded(&fixture("c24b-subagent-a6ea8505.jsonl"), "agent/updated").remove(0);
-    let rec: octos_core::ui_protocol::UiAgentRecord = serde_json::from_value(body["agent"].clone()).expect("agent");
+    let rec: octos_ui_protocol::ui_protocol::UiAgentRecord = serde_json::from_value(body["agent"].clone()).expect("agent");
     octoscode_client::domains::autonomy::agent_record(&rec)
 }
 

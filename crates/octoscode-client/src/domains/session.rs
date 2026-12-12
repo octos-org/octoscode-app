@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::domains::session::ContextLifecycle;
 use octoscode_store::{Session, Store};
 
@@ -119,8 +119,8 @@ pub struct SessionBtw;
 
 impl Method for SessionBtw {
     const NAME: &'static str = methods::SESSION_BTW;
-    type Params = octos_core::ui_protocol::SessionBtwParams;
-    type Result = octos_core::ui_protocol::SessionBtwResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionBtwParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionBtwResult;
 }
 
 /// `session/delete` — remove a session (octos-core `ui_protocol.rs:3470`).
@@ -129,8 +129,8 @@ pub struct SessionDelete;
 
 impl Method for SessionDelete {
     const NAME: &'static str = methods::SESSION_DELETE;
-    type Params = octos_core::ui_protocol::SessionDeleteParams;
-    type Result = octos_core::ui_protocol::SessionDeleteResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionDeleteParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionDeleteResult;
 }
 
 /// `session/title.set` — rename a session (octos-core `ui_protocol.rs:3608`;
@@ -140,8 +140,8 @@ pub struct SessionTitleSet;
 
 impl Method for SessionTitleSet {
     const NAME: &'static str = methods::SESSION_TITLE_SET;
-    type Params = octos_core::ui_protocol::SessionTitleSetParams;
-    type Result = octos_core::ui_protocol::SessionTitleSetResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionTitleSetParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionTitleSetResult;
 }
 
 /// `session/files.list` — the session's delivered files (octos-core
@@ -150,8 +150,8 @@ pub struct SessionFilesList;
 
 impl Method for SessionFilesList {
     const NAME: &'static str = methods::SESSION_FILES_LIST;
-    type Params = octos_core::ui_protocol::SessionFilesListParams;
-    type Result = octos_core::ui_protocol::SessionFilesListResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionFilesListParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionFilesListResult;
 }
 
 /// `session/hydrate` — the authoritative resync (octos-core `ui_protocol.rs:1050`
@@ -169,8 +169,8 @@ pub struct SessionHydrate;
 
 impl Method for SessionHydrate {
     const NAME: &'static str = methods::SESSION_HYDRATE;
-    type Params = octos_core::ui_protocol::SessionHydrateParams;
-    type Result = octos_core::ui_protocol::SessionHydrateResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionHydrateParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionHydrateResult;
 }
 
 /// `session/fork` — branch a new session off an existing one (octos-core
@@ -180,8 +180,8 @@ pub struct SessionFork;
 
 impl Method for SessionFork {
     const NAME: &'static str = methods::SESSION_FORK;
-    type Params = octos_core::ui_protocol::SessionForkParams;
-    type Result = octos_core::ui_protocol::SessionForkResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionForkParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionForkResult;
 }
 
 /// `session/rollback` — conversation-only rewind (octos-core
@@ -191,8 +191,8 @@ pub struct SessionRollback;
 
 impl Method for SessionRollback {
     const NAME: &'static str = methods::SESSION_ROLLBACK;
-    type Params = octos_core::ui_protocol::SessionRollbackParams;
-    type Result = octos_core::ui_protocol::SessionRollbackResult;
+    type Params = octos_ui_protocol::ui_protocol::SessionRollbackParams;
+    type Result = octos_ui_protocol::ui_protocol::SessionRollbackResult;
 }
 
 /// `session/status/read` — the status-pill poller (octos-core const
@@ -212,7 +212,7 @@ pub struct SessionStatusReadResult {
     #[serde(default)]
     pub profile_id: Option<String>,
     #[serde(default)]
-    pub context_state: Option<octos_core::ui_protocol::UiContextState>,
+    pub context_state: Option<octos_ui_protocol::ui_protocol::UiContextState>,
     /// The server's runtime policy stamp (opaque here; the web keeps it whole).
     #[serde(default)]
     pub runtime_policy_stamp: Option<serde_json::Value>,

@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use octos_core::ui_protocol::{TaskListEntry, TaskListParams, TaskRuntimeState};
+use octos_ui_protocol::ui_protocol::{TaskListEntry, TaskListParams, TaskRuntimeState};
 use octoscode_client::domains::task::TaskList;
 use octoscode_store::Store;
 

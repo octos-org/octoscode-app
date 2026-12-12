@@ -40,7 +40,7 @@ use octoscode_client::Registry;
 use octoscode_module::screens::keys::{self, KeyAction};
 use octoscode_store::Store;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
+use octos_ui_protocol::ui_protocol::UiNotification;
 
 const R5: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

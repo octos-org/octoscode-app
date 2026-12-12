@@ -8,8 +8,8 @@
 //! (settle the pending row so the sheet reflects the decision).
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent as UiNotification;
-use octos_core::ui_protocol::methods;
+use octos_ui_protocol::ui_protocol::UiNotification;
+use octos_ui_protocol::ui_protocol::methods;
 use octoscode_store::domains::approval::PendingQuestion;
 use octoscode_store::Store;
 
@@ -144,7 +144,7 @@ pub fn restore_from_hydrate(
     let entries = |key: &str| hydrated.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let mut approvals = Vec::new();
     for raw in entries("pending_approvals") {
-        let Ok(e) = serde_json::from_value::<octos_core::ui_protocol::ApprovalRequestedEvent>(raw) else {
+        let Ok(e) = serde_json::from_value::<octos_ui_protocol::ui_protocol::ApprovalRequestedEvent>(raw) else {
             ::log::warn!("octoscode: a malformed parked approval of {owner} dropped");
             continue;
         };
@@ -181,7 +181,7 @@ pub fn restore_from_hydrate(
     }
     let mut questions = Vec::new();
     for raw in entries("pending_questions") {
-        let Ok(q) = serde_json::from_value::<octos_core::ui_protocol::UserQuestionRequestedEvent>(raw) else {
+        let Ok(q) = serde_json::from_value::<octos_ui_protocol::ui_protocol::UserQuestionRequestedEvent>(raw) else {
             ::log::warn!("octoscode: a malformed parked question of {owner} dropped");
             continue;
         };
@@ -230,7 +230,7 @@ fn resolves(store: &Store, id: &str, session_id: &str, topic: Option<&str>, turn
 /// `ApprovalPanel.tsx:131-139`: `typed_details.command.command_line`, else
 /// its `argv` joined by spaces when every element is a string).
 pub fn approval_detail(
-    requested: &octos_core::ui_protocol::ApprovalRequestedEvent,
+    requested: &octos_ui_protocol::ui_protocol::ApprovalRequestedEvent,
 ) -> octoscode_store::domains::approval::ApprovalDetail {
     let command = requested
         .typed_details
@@ -274,8 +274,8 @@ pub struct ApprovalScopesList;
 
 impl Method for ApprovalScopesList {
     const NAME: &'static str = methods::APPROVAL_SCOPES_LIST;
-    type Params = octos_core::ui_protocol::ApprovalScopesListParams;
-    type Result = octos_core::ui_protocol::ApprovalScopesListResult;
+    type Params = octos_ui_protocol::ui_protocol::ApprovalScopesListParams;
+    type Result = octos_ui_protocol::ui_protocol::ApprovalScopesListResult;
 }
 
 /// `approval/decided` — the person (or a peer) decided a pending approval.
@@ -347,7 +347,7 @@ impl NotificationHandler for ApprovalAutoResolvedHandler {
             // so no card ever showed: this line is the person's only record.
             // Deterministic id `approval:<id>`: a replayed (durable) event
             // updates the same row, never a second one.
-            let approved = matches!(auto.decision, octos_core::ui_protocol::ApprovalDecision::Approve);
+            let approved = matches!(auto.decision, octos_ui_protocol::ui_protocol::ApprovalDecision::Approve);
             let title = if approved { "Auto-approved" } else { "Auto-denied" };
             let body = format!("{} · matched the {} scope", auto.tool_name, auto.scope);
             self.store.domains.session.timeline.upsert_notice_data(
@@ -376,8 +376,8 @@ pub struct UserQuestionRespond;
 
 impl Method for UserQuestionRespond {
     const NAME: &'static str = methods::USER_QUESTION_RESPOND;
-    type Params = octos_core::ui_protocol::UserQuestionRespondParams;
-    type Result = octos_core::ui_protocol::UserQuestionRespondResult;
+    type Params = octos_ui_protocol::ui_protocol::UserQuestionRespondParams;
+    type Result = octos_ui_protocol::ui_protocol::UserQuestionRespondResult;
 }
 
 /// `approval/respond` — the person's decision on a pending approval.
@@ -391,8 +391,8 @@ pub struct ApprovalRespond;
 
 impl Method for ApprovalRespond {
     const NAME: &'static str = methods::APPROVAL_RESPOND;
-    type Params = octos_core::ui_protocol::ApprovalRespondParams;
-    type Result = octos_core::ui_protocol::ApprovalRespondResult;
+    type Params = octos_ui_protocol::ui_protocol::ApprovalRespondParams;
+    type Result = octos_ui_protocol::ui_protocol::ApprovalRespondResult;
 }
 
 /// `user_question/requested` — the server paused the turn to ask the person

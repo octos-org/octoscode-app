@@ -257,8 +257,11 @@ pub async fn open(conv: &crate::flow::Conversation, id: String) -> Result<String
         Ok(_) => {
             let history = conv
                 .client()
-                .call::<SessionHydrate>(octos_core::ui_protocol::SessionHydrateParams {
+                .call::<SessionHydrate>(octos_ui_protocol::ui_protocol::SessionHydrateParams {
                     session_id: octos_core::SessionKey(id.clone()),
+                    // A first read, not a continuation of a bounded range;
+                    // absent on the wire, as before.
+                    message_cursor: None,
                     after: None,
                     include: vec!["messages".to_owned()],
                 })

@@ -302,8 +302,8 @@ pub fn redact(value: Value) -> Value {
 /// exception is `projection/envelope`: its wire DTO is **flat** (routing keys +
 /// the bare `EnvelopeV2` fields; `ui_protocol.rs:4095`), while the typed form
 /// nests them under `envelope` — so it is flattened explicitly.
-pub fn wire_params(n: &octos_core::app_ui::AppUiBackendEvent) -> Value {
-    use octos_core::app_ui::AppUiBackendEvent as N;
+pub fn wire_params(n: &octos_ui_protocol::ui_protocol::UiNotification) -> Value {
+    use octos_ui_protocol::ui_protocol::UiNotification as N;
     if let N::EnvelopeV2(e) = n {
         let mut m = serde_json::Map::new();
         m.insert("session_id".to_owned(), json!(e.session_id.0));
@@ -372,8 +372,8 @@ mod tests {
 
     #[test]
     fn wire_params_flattens_a_projection_envelope() {
-        use octos_core::app_ui::AppUiBackendEvent as N;
-        use octos_core::ui_protocol::{EnvelopeV2, EnvelopeV2Notification, PayloadV2};
+        use octos_ui_protocol::ui_protocol::UiNotification as N;
+        use octos_ui_protocol::ui_protocol::{EnvelopeV2, EnvelopeV2Notification, PayloadV2};
         let n = N::EnvelopeV2(EnvelopeV2Notification {
             session_id: octos_core::SessionKey("s:main".into()),
             topic: None,

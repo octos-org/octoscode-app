@@ -7,7 +7,7 @@
 //! and the turn ends after it.
 use std::sync::Arc;
 
-use octos_core::app_ui::AppUiBackendEvent;
+use octos_ui_protocol::ui_protocol::UiNotification as AppUiBackendEvent;
 use octoscode_client::Registry;
 use octoscode_store::{EntryKind, Store};
 use serde_json::{json, Value};
