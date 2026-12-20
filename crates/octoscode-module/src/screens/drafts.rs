@@ -321,7 +321,17 @@ pub async fn resolve_principal(conv: &crate::flow::Conversation) -> Option<Strin
         return None;
     }
     let v: Value = resp.json().await.ok()?;
-    let id = v.get("user")?.get("id")?.as_str()?;
+    parse_principal_id(&v)
+}
+
+/// Extract principal id from both OUP v1 (`{"user": {"id": "..."}}`) and
+/// OUP v2 (`{"user_id": "..."}`) `/api/auth/me` payloads.
+fn parse_principal_id(v: &Value) -> Option<String> {
+    let id = v
+        .get("user")
+        .and_then(|u| u.get("id"))
+        .and_then(Value::as_str)
+        .or_else(|| v.get("user_id").and_then(Value::as_str))?;
     (!id.trim().is_empty() && id.len() <= 1_024).then(|| id.to_owned())
 }
 
@@ -483,5 +493,19 @@ mod tests {
         let mem = MemoryStore::new();
         mem.put_raw(&storage_key(&s1), "[[\"A\", 5]]");
         assert!(load(&mem, &s1).is_none());
+    }
+
+    #[test]
+    fn parse_principal_id_accepts_v1_nested_and_v2_top_level() {
+        assert_eq!(
+            parse_principal_id(&json!({"user": {"id": "v1-user"}})).as_deref(),
+            Some("v1-user")
+        );
+        assert_eq!(
+            parse_principal_id(&json!({"user_id": "v2-user", "role": "admin"})).as_deref(),
+            Some("v2-user")
+        );
+        assert_eq!(parse_principal_id(&json!({"user_id": "  "})), None);
+        assert_eq!(parse_principal_id(&json!({})), None);
     }
 }

@@ -131,8 +131,27 @@ async fn run(
                     if text.trim().is_empty() {
                         continue;
                     }
-                    if let Some(t) = handle_inbound_text(&text, &mut shared, &events, &mut state).await {
+                    let outcome = handle_inbound_text(&text, &mut shared, &events, &mut state).await;
+                    let mut send_failed = false;
+                    for (id, frame, pending) in outcome.follow_ups {
+                        if let Err(e) = send(frame) {
+                            log::warn!("host port: {e}");
+                            send_failed = true;
+                            break;
+                        }
+                        shared.pending.insert(id, pending);
+                    }
+                    if send_failed {
+                        emit(&events, TransportEvent::ConnectionState(ConnectionState::Failed)).await;
+                        break;
+                    }
+                    if let Some(t) = outcome.state {
                         emit(&events, TransportEvent::ConnectionState(t)).await;
+                    }
+                    if outcome.auth_expired {
+                        emit(&events, TransportEvent::AuthExpired).await;
+                        emit(&events, TransportEvent::ConnectionState(ConnectionState::Failed)).await;
+                        break;
                     }
                 }
                 Some(HostPortEvent::Reset(reason)) => {

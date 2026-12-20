@@ -452,6 +452,9 @@ pub async fn read_capabilities(conv: &crate::flow::Conversation) -> Result<usize
         .map_err(|e| format!("config/capabilities/list: {e}"))?
         .capabilities;
     let n = caps.supported_methods.len();
+    if caps.supported_methods.iter().any(|m| m == "skill/list") {
+        conv.set_oup_v2(true);
+    }
     // On the protocol trace: the counts and the features (no secret).
     conv.client().trace().inbound(
         "config/capabilities/list",
