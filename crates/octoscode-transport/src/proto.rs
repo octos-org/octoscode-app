@@ -21,6 +21,10 @@ use octos_core::SessionKey;
 use crate::capability::Capabilities;
 use crate::cursor::{CursorPersist, CursorStore};
 use crate::jsonrpc::{serialize_request, JsonRpcId, RpcEnvelope, RpcRegistry};
+use crate::v2::{
+    is_v2_auth_expired_error, is_v2_capabilities_reply, is_v2_server_instance_reply,
+    is_v2_session_open_reply, OpenProbe, Protocol, V2RequestCtx, V2State,
+};
 use crate::{ConnectionState, LifecycleResult, OutboundCommand, TransportEvent};
 
 /// Bounded channel depth for both the outbound command queue and the inbound
@@ -28,9 +32,15 @@ use crate::{ConnectionState, LifecycleResult, OutboundCommand, TransportEvent};
 pub const CHANNEL_BUFFER: usize = 64;
 
 pub(crate) struct PendingRequest {
-    /// The method name, owned: generic `Request` carries a runtime string.
+    /// The client-facing method name, owned: generic `Request` carries a runtime string.
     pub(crate) method: String,
     pub(crate) reply: PendingReply,
+    /// Per-request translation context when sent in [`Protocol::V2`].
+    pub(crate) v2_ctx: Option<Box<V2RequestCtx>>,
+    /// Captured `session/open` fields while still in [`Protocol::V1`] so an
+    /// auto-detected v2 reply can preserve client scope and recover `cwd` /
+    /// aliased `ses_...` ids.
+    pub(crate) open_probe: Option<Box<OpenProbe>>,
 }
 
 pub(crate) enum PendingReply {
@@ -52,6 +62,44 @@ pub(crate) enum PendingReply {
     /// restarted (see `kernel`): it brings the connection back to `Live`,
     /// and the app, which already holds the session, hears nothing else.
     Reopen,
+    /// Internal `config/capabilities/list` sent after auto-detecting OUP v2 on
+    /// a `session/open` reply, before delivering the original `session/open`.
+    InternalCapsThenOpen {
+        orig_pending: Box<PendingRequest>,
+        v2_ctx: Box<V2RequestCtx>,
+        raw_open_result: Value,
+    },
+    /// Internal `session/delete` sent after auto-detecting OUP v2 on a
+    /// `session/open` reply that created a mismatched session (wrong workspace
+    /// or aliased `ses_...` id), followed by `config/capabilities/list` and a
+    /// corrective `session/open`.
+    InternalDeleteThenCapsAndReopen {
+        orig_pending: Box<PendingRequest>,
+        reopen_wire_params: Value,
+        v2_ctx: Box<V2RequestCtx>,
+    },
+    /// Internal `config/capabilities/list` sent before a corrective
+    /// `session/open` on OUP v2 auto-detection.
+    InternalCapsThenReopen {
+        orig_pending: Box<PendingRequest>,
+        reopen_wire_params: Value,
+        v2_ctx: Box<V2RequestCtx>,
+    },
+    /// Internal `session/hydrate` chained after a v2 `session/rollback` to
+    /// build `SessionRollbackResult { dropped_turns, thread }`.
+    InternalRollbackHydrate {
+        orig_pending: Box<PendingRequest>,
+        hydrate_ctx: Box<V2RequestCtx>,
+        dropped_turns: u32,
+    },
+}
+
+/// Outcome of handling one inbound JSON-RPC text frame.
+#[derive(Default)]
+pub(crate) struct InboundOutcome {
+    pub(crate) state: Option<ConnectionState>,
+    pub(crate) auth_expired: bool,
+    pub(crate) follow_ups: Vec<(JsonRpcId, String, PendingRequest)>,
 }
 
 /// Per-connection mutable state: the replay cursor, in-flight requests keyed
@@ -68,6 +116,9 @@ pub(crate) struct SharedState {
     /// The sessions opened on this connection, as last opened: the kernel
     /// transport opens them again (from their cursors) on a new kernel.
     pub(crate) opened: HashMap<SessionKey, octos_ui_protocol::ui_protocol::SessionOpenParams>,
+    /// Active wire protocol (`V1` pass-through by default, auto-upgraded to
+    /// `V2` when talking to an Octos 3.0 `octos-ui/v2` server).
+    pub(crate) protocol: Protocol,
 }
 
 impl SharedState {
@@ -84,6 +135,7 @@ impl SharedState {
             pending: HashMap::new(),
             registry: std::sync::Arc::new(RpcRegistry::new()),
             opened: HashMap::new(),
+            protocol: Protocol::V1,
         }
     }
 }
@@ -107,6 +159,71 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
+fn extract_open_probe(body: &Value) -> OpenProbe {
+    let opt = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    OpenProbe {
+        client_session_id: opt("session_id").unwrap_or_default(),
+        cwd: opt("cwd").or_else(|| opt("workspace_root")),
+        profile_id: opt("profile_id"),
+    }
+}
+
+fn serialize_outbound(
+    shared: &mut SharedState,
+    client_method: String,
+    body: Value,
+    reply: Option<PendingReply>,
+) -> Outbound {
+    let id = shared.registry.next_id();
+    match &mut shared.protocol {
+        Protocol::V1 => {
+            let open_probe = (client_method == methods::SESSION_OPEN)
+                .then(|| Box::new(extract_open_probe(&body)));
+            match serialize_request(&id, &client_method, &body) {
+                Ok(frame) => Outbound::Send {
+                    id,
+                    frame,
+                    pending: reply.map(|reply| PendingRequest {
+                        method: client_method,
+                        reply,
+                        v2_ctx: None,
+                        open_probe,
+                    }),
+                },
+                Err(e) => {
+                    log::warn!("transport: serialize {client_method}: {e}");
+                    Outbound::Skip
+                }
+            }
+        }
+        Protocol::V2(v2) => {
+            let (wire_method, wire_body, v2_ctx) = v2.translate_request(&client_method, &body);
+            match serialize_request(&id, &wire_method, &wire_body) {
+                Ok(frame) => Outbound::Send {
+                    id,
+                    frame,
+                    pending: reply.map(|reply| PendingRequest {
+                        method: client_method,
+                        reply,
+                        v2_ctx: Some(Box::new(v2_ctx)),
+                        open_probe: None,
+                    }),
+                },
+                Err(e) => {
+                    log::warn!("transport: serialize {wire_method}: {e}");
+                    Outbound::Skip
+                }
+            }
+        }
+    }
+}
+
 /// Translate an `OutboundCommand` into a serialized JSON-RPC request frame plus
 /// the `PendingReply` to record when it is sent. Consumes a fresh id from the
 /// registry. Transport-agnostic: the caller owns the actual write.
@@ -116,25 +233,10 @@ pub(crate) fn build_outbound(cmd: OutboundCommand, shared: &mut SharedState) -> 
     // as the typed commands below; only the method string is dynamic.
     let cmd = match cmd {
         OutboundCommand::Request { method, params, reply } => {
-            let id = shared.registry.next_id();
-            return match serialize_request(&id, &method, &params) {
-                Ok(frame) => Outbound::Send {
-                    id,
-                    frame,
-                    pending: Some(PendingRequest {
-                        method,
-                        reply: PendingReply::Generic(reply),
-                    }),
-                },
-                Err(e) => {
-                    log::warn!("transport: serialize {method}: {e}");
-                    Outbound::Skip
-                }
-            };
+            return serialize_outbound(shared, method, params, Some(PendingReply::Generic(reply)));
         }
         other => other,
     };
-    let id = shared.registry.next_id();
     let (method, body, pending): (&'static str, Value, Option<PendingReply>) = match cmd {
         OutboundCommand::OpenSession(mut params) => {
             // Resume bracket: replay from THIS session's last cursor (W08
@@ -208,17 +310,7 @@ pub(crate) fn build_outbound(cmd: OutboundCommand, shared: &mut SharedState) -> 
         OutboundCommand::Request { .. } => unreachable!("Request is routed before this match"),
     };
 
-    match serialize_request(&id, method, &body) {
-        Ok(frame) => Outbound::Send {
-            id,
-            frame,
-            pending: pending.map(|reply| PendingRequest { method: method.to_string(), reply }),
-        },
-        Err(e) => {
-            log::warn!("transport: serialize {method}: {e}");
-            Outbound::Skip
-        }
-    }
+    serialize_outbound(shared, method.to_string(), body, pending)
 }
 
 /// `session/open` frames for every session opened on this connection, each
@@ -229,13 +321,59 @@ pub(crate) fn build_reopens(shared: &mut SharedState) -> Vec<(JsonRpcId, String,
     let mut out = Vec::new();
     for mut params in opened {
         params.after = shared.cursors.get(&params.session_id).cloned();
+        let body = to_value(&params);
         let id = shared.registry.next_id();
-        match serialize_request(&id, methods::SESSION_OPEN, &to_value(&params)) {
-            Ok(frame) => out.push((id, frame, PendingRequest { method: methods::SESSION_OPEN.to_string(), reply: PendingReply::Reopen })),
-            Err(e) => log::warn!("transport: serialize session/open (reopen): {e}"),
+        match &mut shared.protocol {
+            Protocol::V1 => {
+                let open_probe = Some(Box::new(extract_open_probe(&body)));
+                match serialize_request(&id, methods::SESSION_OPEN, &body) {
+                    Ok(frame) => out.push((
+                        id,
+                        frame,
+                        PendingRequest {
+                            method: methods::SESSION_OPEN.to_string(),
+                            reply: PendingReply::Reopen,
+                            v2_ctx: None,
+                            open_probe,
+                        },
+                    )),
+                    Err(e) => log::warn!("transport: serialize session/open (reopen): {e}"),
+                }
+            }
+            Protocol::V2(v2) => {
+                let (wire_method, wire_body, v2_ctx) =
+                    v2.translate_request(methods::SESSION_OPEN, &body);
+                match serialize_request(&id, &wire_method, &wire_body) {
+                    Ok(frame) => out.push((
+                        id,
+                        frame,
+                        PendingRequest {
+                            method: methods::SESSION_OPEN.to_string(),
+                            reply: PendingReply::Reopen,
+                            v2_ctx: Some(Box::new(v2_ctx)),
+                            open_probe: None,
+                        },
+                    )),
+                    Err(e) => log::warn!("transport: serialize session/open (reopen): {e}"),
+                }
+            }
         }
     }
     out
+}
+
+fn unwrap_orig_pending(mut pending: PendingRequest) -> PendingRequest {
+    loop {
+        match pending.reply {
+            PendingReply::InternalCapsThenOpen { orig_pending, .. }
+            | PendingReply::InternalDeleteThenCapsAndReopen { orig_pending, .. }
+            | PendingReply::InternalCapsThenReopen { orig_pending, .. }
+            | PendingReply::InternalRollbackHydrate { orig_pending, .. } => {
+                pending = *orig_pending;
+            }
+            _ => return pending,
+        }
+    }
 }
 
 /// Fail every request still waiting for a reply: the kernel that would have
@@ -244,7 +382,7 @@ pub(crate) fn build_reopens(shared: &mut SharedState) -> Vec<(JsonRpcId, String,
 pub(crate) async fn fail_all_pending(shared: &mut SharedState, events: &mpsc::Sender<TransportEvent>, error: RpcError) {
     let pending: Vec<_> = shared.pending.drain().collect();
     for (id, pending) in pending {
-        match pending {
+        match unwrap_orig_pending(pending) {
             PendingRequest { reply: PendingReply::TrackedOpen { session_id, generation }, .. } => {
                 emit(events, TransportEvent::SessionOpenTrackedError {
                     session_id, generation, error: error.clone(),
@@ -301,62 +439,407 @@ fn event_kind(evt: &TransportEvent) -> &'static str {
     }
 }
 
-/// Inbound text-frame dispatcher. Returns `Some(new_state)` if the frame
-/// implies a `ConnectionState` transition the caller should announce.
+fn enqueue_follow_up(
+    shared: &mut SharedState,
+    wire_method: &str,
+    wire_params: &Value,
+    pending: PendingRequest,
+    follow_ups: &mut Vec<(JsonRpcId, String, PendingRequest)>,
+) {
+    let id = shared.registry.next_id();
+    match serialize_request(&id, wire_method, wire_params) {
+        Ok(frame) => follow_ups.push((id, frame, pending)),
+        Err(e) => log::warn!("transport: serialize follow-up {wire_method}: {e}"),
+    }
+}
+
+fn trim_trailing_slash(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() && path.starts_with('/') {
+        "/"
+    } else {
+        trimmed
+    }
+}
+
+async fn emit_rpc_error_for_pending(
+    id: JsonRpcId,
+    pending: PendingRequest,
+    error: RpcError,
+    events: &mpsc::Sender<TransportEvent>,
+) {
+    match unwrap_orig_pending(pending) {
+        PendingRequest { reply: PendingReply::TrackedOpen { session_id, generation }, .. } => {
+            emit(events, TransportEvent::SessionOpenTrackedError {
+                session_id,
+                generation,
+                error,
+            })
+            .await;
+        }
+        other => {
+            let method = other.method.to_owned();
+            let reopen = matches!(other.reply, PendingReply::Reopen);
+            fail_pending(other, error.clone());
+            if !reopen {
+                emit(events, TransportEvent::RpcError {
+                    request_id: id,
+                    method,
+                    error,
+                })
+                .await;
+            }
+        }
+    }
+}
+
+/// Inbound text-frame dispatcher. Returns any `ConnectionState` transition,
+/// whether the frame signaled v2 auth expiry, and any internal follow-up
+/// requests the caller should transmit on the socket / host port.
 pub(crate) async fn handle_inbound_text(
     text: &str,
     shared: &mut SharedState,
     events: &mpsc::Sender<TransportEvent>,
     state: &mut ConnectionState,
-) -> Option<ConnectionState> {
+) -> InboundOutcome {
+    let mut outcome = InboundOutcome::default();
     let env = match RpcEnvelope::parse(text) {
         Ok(e) => e,
         Err(e) => {
             log::warn!("transport: bad json frame: {e}");
-            return None;
+            return outcome;
         }
     };
     match env {
         RpcEnvelope::Notification(n) => {
-            handle_notification(&n.method, n.params, shared, events).await;
-            None
-        }
-        RpcEnvelope::Response(r) => match shared.pending.remove(&r.id) {
-            Some(p) => handle_response(p, r.result, events, state).await,
-            None => {
-                log::warn!("transport: response for unknown id {}", r.id);
-                None
+            match &mut shared.protocol {
+                Protocol::V1 => {
+                    handle_notification(&n.method, n.params, shared, events).await;
+                }
+                Protocol::V2(v2) => {
+                    let translated = v2.translate_notification(&n.method, n.params);
+                    for (method, params) in translated {
+                        handle_notification(&method, params, shared, events).await;
+                    }
+                }
             }
-        },
+            outcome
+        }
+        RpcEnvelope::Response(r) => {
+            let Some(mut pending) = shared.pending.remove(&r.id) else {
+                log::warn!("transport: response for unknown id {}", r.id);
+                return outcome;
+            };
+
+            // 1) Internal follow-up replies (v2 auto-detection & rollback hydration).
+            match pending.reply {
+                PendingReply::InternalCapsThenOpen { orig_pending, v2_ctx, raw_open_result } => {
+                    if let Protocol::V2(ref mut v2) = shared.protocol {
+                        let _ = v2.translate_and_cache_capabilities(&r.result);
+                        let translated = v2.translate_session_open_result(&v2_ctx, &raw_open_result);
+                        outcome.state = handle_response(*orig_pending, translated, events, state).await;
+                    }
+                    return outcome;
+                }
+                PendingReply::InternalDeleteThenCapsAndReopen {
+                    orig_pending,
+                    reopen_wire_params,
+                    v2_ctx,
+                } => {
+                    enqueue_follow_up(
+                        shared,
+                        methods::CONFIG_CAPABILITIES_LIST,
+                        &serde_json::json!({}),
+                        PendingRequest {
+                            method: methods::CONFIG_CAPABILITIES_LIST.to_owned(),
+                            reply: PendingReply::InternalCapsThenReopen {
+                                orig_pending,
+                                reopen_wire_params,
+                                v2_ctx,
+                            },
+                            v2_ctx: None,
+                            open_probe: None,
+                        },
+                        &mut outcome.follow_ups,
+                    );
+                    return outcome;
+                }
+                PendingReply::InternalCapsThenReopen {
+                    mut orig_pending,
+                    reopen_wire_params,
+                    v2_ctx,
+                } => {
+                    if let Protocol::V2(ref mut v2) = shared.protocol {
+                        let _ = v2.translate_and_cache_capabilities(&r.result);
+                    }
+                    orig_pending.v2_ctx = Some(v2_ctx);
+                    enqueue_follow_up(
+                        shared,
+                        methods::SESSION_OPEN,
+                        &reopen_wire_params,
+                        *orig_pending,
+                        &mut outcome.follow_ups,
+                    );
+                    return outcome;
+                }
+                PendingReply::InternalRollbackHydrate {
+                    orig_pending,
+                    hydrate_ctx,
+                    dropped_turns,
+                } => {
+                    if let Protocol::V2(ref mut v2) = shared.protocol {
+                        let thread = v2.translate_session_hydrate_result(&hydrate_ctx, &r.result);
+                        let combined = serde_json::json!({
+                            "dropped_turns": dropped_turns,
+                            "thread": thread,
+                        });
+                        outcome.state = handle_response(*orig_pending, combined, events, state).await;
+                    }
+                    return outcome;
+                }
+                _ => {}
+            }
+
+            // 2) Auto-detect OUP v2 while still in V1 pass-through mode.
+            if matches!(shared.protocol, Protocol::V1) {
+                if pending.method == methods::CONFIG_CAPABILITIES_LIST
+                    && is_v2_capabilities_reply(&r.result)
+                {
+                    let mut v2 = Box::new(V2State::new());
+                    let translated = v2.translate_and_cache_capabilities(&r.result);
+                    shared.protocol = Protocol::V2(v2);
+                    outcome.state = handle_response(pending, translated, events, state).await;
+                    return outcome;
+                }
+                if pending.method == "server/instance.get" && is_v2_server_instance_reply(&r.result) {
+                    shared.protocol = Protocol::V2(Box::new(V2State::new()));
+                    outcome.state = handle_response(pending, r.result, events, state).await;
+                    return outcome;
+                }
+                if pending.method == methods::SESSION_OPEN && is_v2_session_open_reply(&r.result) {
+                    let mut v2 = Box::new(V2State::new());
+                    let probe = pending.open_probe.take();
+                    let created = r.result.get("created").and_then(Value::as_bool).unwrap_or(false);
+                    let returned_sid = r
+                        .result
+                        .pointer("/session/session_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let returned_ws = r
+                        .result
+                        .pointer("/session/workspace_root")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let aliased_ses = probe
+                        .as_ref()
+                        .and_then(|p| V2State::extract_ses_suffix(&p.client_session_id));
+                    let aliased_mismatch =
+                        created && aliased_ses.is_some_and(|ses| returned_sid != ses);
+                    let cwd_mismatch = created
+                        && probe
+                            .as_ref()
+                            .and_then(|p| p.cwd.as_deref())
+                            .is_some_and(|cwd| {
+                                !cwd.is_empty()
+                                    && trim_trailing_slash(cwd) != trim_trailing_slash(returned_ws)
+                            });
+
+                    if aliased_mismatch || cwd_mismatch {
+                        let mut orig_params = serde_json::Map::new();
+                        if let Some(p) = &probe {
+                            if !p.client_session_id.is_empty() {
+                                orig_params.insert(
+                                    "session_id".into(),
+                                    Value::String(p.client_session_id.clone()),
+                                );
+                            }
+                            if let Some(cwd) = &p.cwd {
+                                orig_params.insert("cwd".into(), Value::String(cwd.clone()));
+                            }
+                            if let Some(pid) = &p.profile_id {
+                                orig_params.insert("profile_id".into(), Value::String(pid.clone()));
+                            }
+                        }
+                        let (_, reopen_wire_params, v2_ctx) =
+                            v2.translate_request(methods::SESSION_OPEN, &Value::Object(orig_params));
+                        shared.protocol = Protocol::V2(v2);
+                        enqueue_follow_up(
+                            shared,
+                            "session/delete",
+                            &serde_json::json!({ "session_id": returned_sid }),
+                            PendingRequest {
+                                method: "session/delete".to_owned(),
+                                reply: PendingReply::InternalDeleteThenCapsAndReopen {
+                                    orig_pending: Box::new(pending),
+                                    reopen_wire_params,
+                                    v2_ctx: Box::new(v2_ctx),
+                                },
+                                v2_ctx: None,
+                                open_probe: None,
+                            },
+                            &mut outcome.follow_ups,
+                        );
+                    } else {
+                        let v2_ctx = V2RequestCtx {
+                            client_method: methods::SESSION_OPEN.to_owned(),
+                            wire_method: methods::SESSION_OPEN.to_owned(),
+                            client_session_id: probe
+                                .as_ref()
+                                .map(|p| p.client_session_id.clone())
+                                .filter(|s| !s.is_empty()),
+                            wire_session_id: Some(returned_sid),
+                            cwd: probe.as_ref().and_then(|p| p.cwd.clone()),
+                            profile_id: probe.as_ref().and_then(|p| p.profile_id.clone()),
+                            ..Default::default()
+                        };
+                        shared.protocol = Protocol::V2(v2);
+                        enqueue_follow_up(
+                            shared,
+                            methods::CONFIG_CAPABILITIES_LIST,
+                            &serde_json::json!({}),
+                            PendingRequest {
+                                method: methods::CONFIG_CAPABILITIES_LIST.to_owned(),
+                                reply: PendingReply::InternalCapsThenOpen {
+                                    orig_pending: Box::new(pending),
+                                    v2_ctx: Box::new(v2_ctx),
+                                    raw_open_result: r.result,
+                                },
+                                v2_ctx: None,
+                                open_probe: None,
+                            },
+                            &mut outcome.follow_ups,
+                        );
+                    }
+                    return outcome;
+                }
+            }
+
+            // 3) OUP v2 response translation & chained rollback hydration.
+            if let Protocol::V2(ref mut v2) = shared.protocol {
+                if pending.method == "session/rollback" {
+                    let ctx = pending.v2_ctx.take().map(|b| *b).unwrap_or_default();
+                    let client_sid = ctx
+                        .client_session_id
+                        .clone()
+                        .or_else(|| ctx.wire_session_id.clone())
+                        .unwrap_or_default();
+                    let dropped_turns = ctx.dropped_turns;
+                    let (wire_method, wire_params, hydrate_ctx) = v2.translate_request(
+                        methods::SESSION_HYDRATE,
+                        &serde_json::json!({ "session_id": client_sid }),
+                    );
+                    enqueue_follow_up(
+                        shared,
+                        &wire_method,
+                        &wire_params,
+                        PendingRequest {
+                            method: methods::SESSION_HYDRATE.to_owned(),
+                            reply: PendingReply::InternalRollbackHydrate {
+                                orig_pending: Box::new(pending),
+                                hydrate_ctx: Box::new(hydrate_ctx),
+                                dropped_turns,
+                            },
+                            v2_ctx: None,
+                            open_probe: None,
+                        },
+                        &mut outcome.follow_ups,
+                    );
+                    return outcome;
+                }
+                if let Some(ctx) = pending.v2_ctx.take() {
+                    let translated = v2.translate_response(&ctx, r.result);
+                    outcome.state = handle_response(pending, translated, events, state).await;
+                    return outcome;
+                }
+            }
+
+            // 4) Pure OUP v1 pass-through.
+            outcome.state = handle_response(pending, r.result, events, state).await;
+            outcome
+        }
         RpcEnvelope::ErrorResponse(er) => {
+            if is_v2_auth_expired_error(&er.error) {
+                outcome.auth_expired = true;
+            }
             if let Some(id) = er.id.clone() {
                 if let Some(pending) = shared.pending.remove(&id) {
-                    match pending {
-                        PendingRequest { reply: PendingReply::TrackedOpen { session_id, generation }, .. } => {
-                            emit(events, TransportEvent::SessionOpenTrackedError {
-                                session_id, generation, error: er.error,
-                            }).await;
-                        }
-                        other => {
-                            let method = other.method.to_owned();
-                            let reopen = matches!(other.reply, PendingReply::Reopen);
-                            fail_pending(other, er.error.clone());
-                            if !reopen {
-                                emit(events, TransportEvent::RpcError {
-                                    request_id: id, method, error: er.error,
-                                }).await;
+                    if let Protocol::V2(ref mut v2) = shared.protocol {
+                        if pending.method == methods::TURN_START {
+                            if let Some(ctx) = &pending.v2_ctx {
+                                if let (Some(wsid), Some(cid)) =
+                                    (ctx.wire_session_id.as_deref(), ctx.client_turn_id)
+                                {
+                                    v2.cancel_queued_turn_start(wsid, cid);
+                                }
                             }
+                        }
+                    }
+                    match pending.reply {
+                        PendingReply::InternalCapsThenOpen {
+                            orig_pending,
+                            v2_ctx,
+                            raw_open_result,
+                        } => {
+                            if let Protocol::V2(ref mut v2) = shared.protocol {
+                                let translated =
+                                    v2.translate_session_open_result(&v2_ctx, &raw_open_result);
+                                outcome.state =
+                                    handle_response(*orig_pending, translated, events, state).await;
+                            }
+                        }
+                        PendingReply::InternalDeleteThenCapsAndReopen {
+                            orig_pending,
+                            reopen_wire_params,
+                            v2_ctx,
+                        } => {
+                            enqueue_follow_up(
+                                shared,
+                                methods::CONFIG_CAPABILITIES_LIST,
+                                &serde_json::json!({}),
+                                PendingRequest {
+                                    method: methods::CONFIG_CAPABILITIES_LIST.to_owned(),
+                                    reply: PendingReply::InternalCapsThenReopen {
+                                        orig_pending,
+                                        reopen_wire_params,
+                                        v2_ctx,
+                                    },
+                                    v2_ctx: None,
+                                    open_probe: None,
+                                },
+                                &mut outcome.follow_ups,
+                            );
+                        }
+                        PendingReply::InternalCapsThenReopen {
+                            mut orig_pending,
+                            reopen_wire_params,
+                            v2_ctx,
+                        } => {
+                            orig_pending.v2_ctx = Some(v2_ctx);
+                            enqueue_follow_up(
+                                shared,
+                                methods::SESSION_OPEN,
+                                &reopen_wire_params,
+                                *orig_pending,
+                                &mut outcome.follow_ups,
+                            );
+                        }
+                        PendingReply::InternalRollbackHydrate { orig_pending, .. } => {
+                            emit_rpc_error_for_pending(id, *orig_pending, er.error, events).await;
+                        }
+                        _ => {
+                            emit_rpc_error_for_pending(id, pending, er.error, events).await;
                         }
                     }
                 }
             } else {
                 log::warn!("transport: error response missing id: {:?}", er.error);
             }
-            None
+            outcome
         }
         RpcEnvelope::Request(req) => {
             log::warn!("transport: server initiated request {} (ignored)", req.method);
-            None
+            outcome
         }
     }
 }
@@ -467,6 +950,10 @@ async fn handle_response(
             let _ = reply.send(Ok(result_value));
             None
         }
+        PendingReply::InternalCapsThenOpen { .. }
+        | PendingReply::InternalDeleteThenCapsAndReopen { .. }
+        | PendingReply::InternalCapsThenReopen { .. }
+        | PendingReply::InternalRollbackHydrate { .. } => None,
     }
 }
 
@@ -496,6 +983,12 @@ fn fail_pending(pending: PendingRequest, err: RpcError) {
         }
         PendingReply::Generic(reply) => {
             let _ = reply.send(Err(err));
+        }
+        PendingReply::InternalCapsThenOpen { orig_pending, .. }
+        | PendingReply::InternalDeleteThenCapsAndReopen { orig_pending, .. }
+        | PendingReply::InternalCapsThenReopen { orig_pending, .. }
+        | PendingReply::InternalRollbackHydrate { orig_pending, .. } => {
+            fail_pending(*orig_pending, err);
         }
     }
 }
@@ -811,5 +1304,252 @@ mod tests {
         fail_pending(pending.expect("pending"), err.clone());
         let got = rx.try_recv().expect("reply sent");
         assert_eq!(got.expect_err("an error reply").message, "method not found");
+    }
+
+    #[tokio::test]
+    async fn v2_capabilities_upgrades_connection_and_chains_rollback_hydrate() {
+        let mut shared = SharedState::new(None, None);
+        let (tx, _rx) = mpsc::channel(8);
+        let mut state = ConnectionState::Handshaking;
+
+        let (caps_tx, mut caps_rx) = oneshot::channel();
+        let caps_id = sent(
+            OutboundCommand::Request {
+                method: methods::CONFIG_CAPABILITIES_LIST.to_owned(),
+                params: serde_json::json!({}),
+                reply: caps_tx,
+            },
+            &mut shared,
+        );
+        let caps_frame = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": caps_id,
+            "result": {
+                "capabilities": {
+                    "protocol": "octos-ui/v2",
+                    "schema_version": 2,
+                    "supported_methods": ["session/open", "session/hydrate", "session/rollback", "skill/list"],
+                    "supported_notifications": ["turn/started", "message/delta"],
+                    "supported_features": ["approval.typed.v1", "session.workspace_cwd.v1"]
+                }
+            }
+        })
+        .to_string();
+        let out = handle_inbound_text(&caps_frame, &mut shared, &tx, &mut state).await;
+        assert!(out.follow_ups.is_empty());
+        assert!(matches!(shared.protocol, Protocol::V2(_)));
+        let caps_val = caps_rx.try_recv().unwrap().unwrap();
+        let features = caps_val["capabilities"]["supported_features"].as_array().unwrap();
+        assert!(features.iter().any(|v| v == "projection.envelope.v2"));
+
+        // Hydrate so user_msg_seqs = [1, 3] is recorded.
+        let (hyd_tx, mut hyd_rx) = oneshot::channel();
+        let hyd_id = sent(
+            OutboundCommand::Request {
+                method: methods::SESSION_HYDRATE.to_owned(),
+                params: serde_json::json!({ "session_id": "local:api:ses_1" }),
+                reply: hyd_tx,
+            },
+            &mut shared,
+        );
+        let hyd_frame = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": hyd_id,
+            "result": {
+                "session": { "session_id": "ses_1", "profile_id": "local", "workspace_root": "/repo" },
+                "messages": [
+                    { "seq": 1, "role": "user", "content": "one" },
+                    { "seq": 2, "role": "assistant", "content": "a1" },
+                    { "seq": 3, "role": "user", "content": "two" },
+                    { "seq": 4, "role": "assistant", "content": "a2" }
+                ]
+            }
+        })
+        .to_string();
+        handle_inbound_text(&hyd_frame, &mut shared, &tx, &mut state).await;
+        let _ = hyd_rx.try_recv().unwrap().unwrap();
+
+        // Rollback 1 turn -> wire request sends to_seq=2, reply chains internal hydrate.
+        let (rb_tx, mut rb_rx) = oneshot::channel();
+        let Outbound::Send { id: rb_id, frame: rb_req_frame, pending: rb_pending } = build_outbound(
+            OutboundCommand::Request {
+                method: "session/rollback".to_owned(),
+                params: serde_json::json!({ "session_id": "local:api:ses_1", "num_turns": 1 }),
+                reply: rb_tx,
+            },
+            &mut shared,
+        ) else {
+            panic!("expected Outbound::Send");
+        };
+        let rb_req_json: Value = serde_json::from_str(&rb_req_frame).unwrap();
+        assert_eq!(rb_req_json["params"]["session_id"], "ses_1");
+        assert_eq!(rb_req_json["params"]["to_seq"], 2);
+        shared.pending.insert(rb_id.clone(), rb_pending.unwrap());
+
+        let rb_reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": rb_id.as_str(),
+            "result": { "ok": true }
+        })
+        .to_string();
+        let rb_out = handle_inbound_text(&rb_reply, &mut shared, &tx, &mut state).await;
+        assert_eq!(rb_out.follow_ups.len(), 1);
+        let (fu_id, fu_frame, fu_pending) = rb_out.follow_ups.into_iter().next().unwrap();
+        let fu_json: Value = serde_json::from_str(&fu_frame).unwrap();
+        assert_eq!(fu_json["method"], "session/hydrate");
+        assert_eq!(fu_json["params"]["session_id"], "ses_1");
+        shared.pending.insert(fu_id.clone(), fu_pending);
+
+        let fu_reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": fu_id.as_str(),
+            "result": {
+                "session": { "session_id": "ses_1", "profile_id": "local", "workspace_root": "/repo" },
+                "messages": [
+                    { "seq": 1, "role": "user", "content": "one" },
+                    { "seq": 2, "role": "assistant", "content": "a1" }
+                ]
+            }
+        })
+        .to_string();
+        handle_inbound_text(&fu_reply, &mut shared, &tx, &mut state).await;
+
+        let rb_val = rb_rx.try_recv().unwrap().unwrap();
+        let decoded: octos_ui_protocol::ui_protocol::SessionRollbackResult =
+            serde_json::from_value(rb_val).expect("valid SessionRollbackResult");
+        assert_eq!(decoded.dropped_turns, 1);
+        assert_eq!(decoded.thread.session_id.0, "local:api:ses_1");
+        assert_eq!(decoded.thread.messages.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn v2_autodetect_on_session_open_recovers_cwd_and_fetches_capabilities() {
+        let mut shared = SharedState::new(None, None);
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut state = ConnectionState::Handshaking;
+
+        let open_id = sent(
+            OutboundCommand::OpenSessionTracked {
+                params: octos_ui_protocol::ui_protocol::SessionOpenParams {
+                    session_id: SessionKey("local:api:s1".into()),
+                    session_ref: None,
+                    work_mode: None,
+                    topic: None,
+                    profile_id: Some("local".into()),
+                    cwd: Some("/wanted/repo".into()),
+                    sandbox: None,
+                    after: None,
+                    client_commands: None,
+                },
+                generation: 7,
+            },
+            &mut shared,
+        );
+
+        // V2 server created the session with its default workspace because v1 sent `cwd`.
+        let first_reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": open_id,
+            "result": {
+                "session": {
+                    "session_id": "local:api:s1",
+                    "profile_id": "local",
+                    "workspace_root": "/server/default"
+                },
+                "created": true
+            }
+        })
+        .to_string();
+        let out1 = handle_inbound_text(&first_reply, &mut shared, &tx, &mut state).await;
+        assert!(matches!(shared.protocol, Protocol::V2(_)));
+        assert_eq!(out1.follow_ups.len(), 1);
+        let (del_id, del_frame, del_pending) = out1.follow_ups.into_iter().next().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&del_frame).unwrap()["method"], "session/delete");
+        shared.pending.insert(del_id.clone(), del_pending);
+
+        // Delete completes -> triggers config/capabilities/list.
+        let del_reply = serde_json::json!({"jsonrpc":"2.0","id":del_id.as_str(),"result":{"ok":true}}).to_string();
+        let out2 = handle_inbound_text(&del_reply, &mut shared, &tx, &mut state).await;
+        assert_eq!(out2.follow_ups.len(), 1);
+        let (caps_id, caps_frame, caps_pending) = out2.follow_ups.into_iter().next().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&caps_frame).unwrap()["method"],
+            "config/capabilities/list"
+        );
+        shared.pending.insert(caps_id.clone(), caps_pending);
+
+        // Caps complete -> triggers corrective session/open with workspace_root = /wanted/repo.
+        let caps_reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": caps_id.as_str(),
+            "result": {
+                "capabilities": {
+                    "protocol": "octos-ui/v2",
+                    "schema_version": 2,
+                    "supported_methods": ["session/open", "session/hydrate"],
+                    "supported_notifications": [],
+                    "supported_features": ["approval.typed.v1", "session.workspace_cwd.v1"]
+                }
+            }
+        })
+        .to_string();
+        let out3 = handle_inbound_text(&caps_reply, &mut shared, &tx, &mut state).await;
+        assert_eq!(out3.follow_ups.len(), 1);
+        let (reopen_id, reopen_frame, reopen_pending) = out3.follow_ups.into_iter().next().unwrap();
+        let reopen_json: Value = serde_json::from_str(&reopen_frame).unwrap();
+        assert_eq!(reopen_json["method"], "session/open");
+        assert_eq!(reopen_json["params"]["workspace_root"], "/wanted/repo");
+        shared.pending.insert(reopen_id.clone(), reopen_pending);
+
+        // Corrective open completes -> original TrackedOpen event arrives with capabilities + workspace!
+        let reopen_reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": reopen_id.as_str(),
+            "result": {
+                "session": {
+                    "session_id": "local:api:s1",
+                    "profile_id": "local",
+                    "workspace_root": "/wanted/repo"
+                },
+                "created": true
+            }
+        })
+        .to_string();
+        let out4 = handle_inbound_text(&reopen_reply, &mut shared, &tx, &mut state).await;
+        assert_eq!(out4.state, Some(ConnectionState::Live));
+        match rx.recv().await.expect("tracked open event") {
+            TransportEvent::SessionOpenTracked { session_id, generation, result, capabilities } => {
+                assert_eq!(session_id, "local:api:s1");
+                assert_eq!(generation, 7);
+                assert_eq!(result.opened.workspace_root.as_deref(), Some("/wanted/repo"));
+                assert!(capabilities.typed_approvals);
+                assert!(capabilities.session_workspace_cwd);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn v2_auth_expired_jsonrpc_error_sets_auth_expired_flag() {
+        let mut shared = SharedState::new(None, None);
+        let (tx, _rx) = mpsc::channel(4);
+        let mut state = ConnectionState::Handshaking;
+        let (req_tx, _req_rx) = oneshot::channel();
+        let id = sent(
+            OutboundCommand::Request {
+                method: "config/capabilities/list".to_owned(),
+                params: serde_json::json!({}),
+                reply: req_tx,
+            },
+            &mut shared,
+        );
+        let err_frame = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32003, "message": "authentication session expired or revoked" }
+        })
+        .to_string();
+        let out = handle_inbound_text(&err_frame, &mut shared, &tx, &mut state).await;
+        assert!(out.auth_expired);
     }
 }

@@ -839,6 +839,9 @@ pub struct Conversation {
     /// Whether the Connect card already reported `auth_expired` (a separate
     /// flag: the link's no-re-dial decision must keep reading the first).
     auth_expired_reported: std::sync::atomic::AtomicBool,
+    /// True once the server advertises `octos-ui/v2` (Octos 3.0), used to pick
+    /// the `/api/files` query shape.
+    oup_v2: std::sync::atomic::AtomicBool,
     /// A15 — the last turn edge (`<turn>:start|end`) that re-listed the
     /// catalog (a turn's end arrives both bare and as an envelope).
     catalog_edge: Mutex<Option<String>>,
@@ -1186,6 +1189,41 @@ impl Conversation {
         SoloLogin::Session { token, user }
     }
 
+    /// Resolve a profile id from Octos 3.0's `GET /api/auth/me` top-level
+    /// `user_id` field when connecting with an explicit bearer token and no
+    /// remembered profile. Ignores 2.x's nested `user.id` shape so 2.x
+    /// `Start::Fresh` keeps handing empty profile to `launch/resolve`.
+    pub async fn discover_v2_auth_user_id(base: &str, token: &str) -> Option<String> {
+        let token = token.trim();
+        if token.is_empty() {
+            return None;
+        }
+        let http_base = http_base_of(base);
+        let call = reqwest::Client::new()
+            .get(format!("{http_base}/api/auth/me"))
+            .header("Authorization", format!("Bearer {token}"))
+            .send();
+        let resp = tokio::time::timeout(std::time::Duration::from_secs(5), call)
+            .await
+            .ok()?
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: serde_json::Value = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            resp.json(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        body.get("user_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    }
+
     pub fn connect(
         base: &str,
         bearer: &str,
@@ -1321,6 +1359,7 @@ impl Conversation {
                 attempt_base: Mutex::new(0),
                 auth_expired: std::sync::atomic::AtomicBool::new(false),
                 auth_expired_reported: std::sync::atomic::AtomicBool::new(false),
+                oup_v2: std::sync::atomic::AtomicBool::new(false),
                 catalog_edge: Mutex::new(None),
                 remember_opens: Mutex::new(false),
                 open_watch: Mutex::new(None),
@@ -1985,21 +2024,28 @@ impl Conversation {
             return Err(format!("Upload was not confirmed ({}).", resp.status().as_u16()));
         }
         let v: serde_json::Value = resp.json().await.map_err(|_| "Invalid attachment receipt".to_owned())?;
-        match v.as_array().map(|a| a.as_slice()) {
-            Some([serde_json::Value::String(handle)]) => Ok(handle.clone()),
-            _ => Err("Invalid attachment receipt".to_owned()),
-        }
+        parse_upload_receipt(&v).ok_or_else(|| "Invalid attachment receipt".to_owned())
     }
 
-    /// A4 — `GET <base>/api/files?path=<reference>&session=<session>` (the
-    /// web's delivered-file download, `media.ts:147-165`).
+    pub(crate) fn set_oup_v2(&self, v2: bool) {
+        self.oup_v2.store(v2, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_oup_v2(&self) -> bool {
+        self.oup_v2.load(std::sync::atomic::Ordering::Relaxed)
+            || self.store.domains.config.supported_methods().iter().any(|m| m == "skill/list")
+    }
+
+    /// A4 — `GET <base>/api/files` (v1: `?path=<ref>&session=<sid>`; v2:
+    /// `?handle=<ref>` for `up/...` uploads or `?session_id=<sid>&path=<ref>`).
     pub async fn download_file(&self, reference: &str) -> Result<Vec<u8>, String> {
         if reference.trim().is_empty() {
             return Err("Invalid file reference".into());
         }
+        let query = file_download_query(self.is_oup_v2(), reference, &self.session_id());
         let mut req = reqwest::Client::new()
             .get(format!("{}/api/files", self.http_base))
-            .query(&[("path", reference), ("session", &self.session_id())])
+            .query(&query)
             .header("X-Profile-Id", self.profile());
         if !self.bearer.is_empty() {
             req = req.header("Authorization", format!("Bearer {}", self.bearer));
@@ -3796,6 +3842,9 @@ impl Conversation {
             }
             TransportEvent::RpcResult(LifecycleResult::SessionOpen(r))
             | TransportEvent::SessionOpenTracked { result: r, .. } => {
+                if r.opened.capabilities.version.protocol == "octos-ui/v2" {
+                    self.set_oup_v2(true);
+                }
                 // Keep the generation check and every adoption of this reply
                 // atomic with respect to a newer session selection.
                 let _gate = match evt {
@@ -4991,4 +5040,100 @@ mod tests {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
+
+    #[test]
+    fn upload_receipt_accepts_v1_array_and_v2_object() {
+        assert_eq!(
+            parse_upload_receipt(&serde_json::json!(["up/abc/a.png"])).as_deref(),
+            Some("up/abc/a.png")
+        );
+        assert_eq!(
+            parse_upload_receipt(&serde_json::json!({
+                "handle": "up/xyz/b.txt",
+                "filename": "b.txt",
+                "size_bytes": 12
+            }))
+            .as_deref(),
+            Some("up/xyz/b.txt")
+        );
+        assert_eq!(parse_upload_receipt(&serde_json::json!([])), None);
+        assert_eq!(parse_upload_receipt(&serde_json::json!({"handle": ""})), None);
+    }
+
+    #[test]
+    fn file_download_query_switches_between_v1_and_v2_shapes() {
+        assert_eq!(
+            file_download_query(false, "up/abc/a.png", "local:api:ses_1"),
+            vec![
+                ("path", "up/abc/a.png".to_owned()),
+                ("session", "local:api:ses_1".to_owned()),
+            ]
+        );
+        assert_eq!(
+            file_download_query(true, "up/abc/a.png", "local:api:ses_1"),
+            vec![("handle", "up/abc/a.png".to_owned())]
+        );
+        assert_eq!(
+            file_download_query(true, "src/lib.rs", "local:api:ses_1"),
+            vec![
+                ("session_id", "ses_1".to_owned()),
+                ("path", "src/lib.rs".to_owned()),
+            ]
+        );
+        assert_eq!(
+            file_download_query(true, "src/lib.rs", "local:api:custom"),
+            vec![
+                ("session_id", "local:api:custom".to_owned()),
+                ("path", "src/lib.rs".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn discover_v2_auth_user_id_reads_top_level_user_id_only() {
+        let (addr, server) = one_shot_http("200 OK", r#"{"user_id":"local","role":"admin"}"#);
+        let got = Conversation::discover_v2_auth_user_id(&format!("http://{addr}"), "tok").await;
+        assert_eq!(got.as_deref(), Some("local"));
+        assert_eq!(server.join().unwrap(), "GET /api/auth/me HTTP/1.1");
+
+        let (addr2, server2) = one_shot_http("200 OK", r#"{"user":{"id":"v1user"}}"#);
+        let got2 = Conversation::discover_v2_auth_user_id(&format!("http://{addr2}"), "tok").await;
+        assert_eq!(got2, None);
+        server2.join().unwrap();
+    }
+}
+
+/// Parse both OUP v1 (`["up/..."]`) and OUP v2 (`{"handle": "up/..."}`) upload receipts.
+fn parse_upload_receipt(v: &serde_json::Value) -> Option<String> {
+    if let Some([serde_json::Value::String(handle)]) = v.as_array().map(|a| a.as_slice()) {
+        if !handle.trim().is_empty() {
+            return Some(handle.clone());
+        }
+    }
+    v.get("handle")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Build `/api/files` query parameters for OUP v1 vs OUP v2.
+fn file_download_query(oup_v2: bool, reference: &str, session_id: &str) -> Vec<(&'static str, String)> {
+    if !oup_v2 {
+        return vec![
+            ("path", reference.to_owned()),
+            ("session", session_id.to_owned()),
+        ];
+    }
+    if reference.starts_with("up/") {
+        return vec![("handle", reference.to_owned())];
+    }
+    let wire_sid = session_id
+        .split_once(":api:")
+        .map(|(_, rest)| rest)
+        .filter(|rest| rest.starts_with("ses_"))
+        .unwrap_or(session_id);
+    vec![
+        ("session_id", wire_sid.to_owned()),
+        ("path", reference.to_owned()),
+    ]
 }

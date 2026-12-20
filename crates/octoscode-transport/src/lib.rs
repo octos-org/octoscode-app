@@ -9,6 +9,8 @@ pub mod jsonrpc;
 /// JSON-RPC core used by the WebSocket transport.
 mod proto;
 pub mod rest;
+/// OUP v2 (`octos-ui/v2`, Octos 3.0) wire translator.
+mod v2;
 pub mod ws;
 
 /// Install a logcat backend for the real `log` facade on Android. The app

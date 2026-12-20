@@ -3784,7 +3784,7 @@ impl OctoscodeView {
                 // A19b — the migration's profile is resolved before the socket,
                 // so the connection carries it (as the previous build's did).
                 let start = screens::launch::resolve_migration(&server, start).await;
-                let profile = start.profile();
+                let mut profile = start.profile();
                 // The socket refuses an empty bearer (401), so "Use local solo
                 // server" — and any connect with no token — logs in to a
                 // loopback `--solo` server first and carries its session
@@ -3794,8 +3794,11 @@ impl OctoscodeView {
                 // classification.
                 let token = if token.trim().is_empty() {
                     match Conversation::solo_login(&server).await {
-                        flow::SoloLogin::Session { token: solo, .. } => {
+                        flow::SoloLogin::Session { token: solo, user } => {
                             makepad_widgets::log!("[octoscode] connect: solo login session");
+                            if profile.trim().is_empty() && !user.trim().is_empty() {
+                                profile = user;
+                            }
                             solo
                         }
                         // Nothing to log in to: dialing with no token would
@@ -3818,6 +3821,13 @@ impl OctoscodeView {
                 } else {
                     token
                 };
+                if profile.trim().is_empty() && !token.trim().is_empty() {
+                    if let Some(user_id) =
+                        Conversation::discover_v2_auth_user_id(&server, &token).await
+                    {
+                        profile = user_id;
+                    }
+                }
                 match Conversation::connect(&server, &token, &profile, cwd.clone(), Some(waker.clone())) {
                     Ok((conv, evt_rx)) => {
                         screens::recents::set_connected_endpoint(&server);

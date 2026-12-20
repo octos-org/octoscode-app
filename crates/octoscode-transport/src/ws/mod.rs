@@ -253,8 +253,18 @@ async fn run_live(
                 };
                 match frame {
                     Ok(WsMessage::Text(text)) => {
-                        if let Some(t) = handle_inbound_text(&text, shared, events, &mut state).await {
+                        let outcome = handle_inbound_text(&text, shared, events, &mut state).await;
+                        for (id, frame, pending) in outcome.follow_ups {
+                            if ws_tx.send(WsMessage::Text(frame)).await.is_err() {
+                                return LiveExit::Reconnect;
+                            }
+                            shared.pending.insert(id, pending);
+                        }
+                        if let Some(t) = outcome.state {
                             emit(events, TransportEvent::ConnectionState(t)).await;
+                        }
+                        if outcome.auth_expired {
+                            return LiveExit::AuthExpired;
                         }
                     }
                     Ok(WsMessage::Binary(_)) => log::warn!("ws: unexpected binary; ignoring"),
